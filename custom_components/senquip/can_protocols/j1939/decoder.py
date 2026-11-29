@@ -327,8 +327,8 @@ class J1939Decoder:
 
         Looks up the SPN name from (in order):
         1. The SPN database (standard SPNs)
-        2. FAULT_SPN_NAMES (standard SPNs only seen in fault codes)
-        3. The custom_fault_spns dict (manufacturer-proprietary SPNs)
+        2. The custom_fault_spns dict (profile names, scoped to port/source)
+        3. FAULT_SPN_NAMES (standard SPNs only seen in fault codes)
         4. Falls back to "Unknown SPN {num}"
 
         Returns:
@@ -341,10 +341,10 @@ class J1939Decoder:
         spn_def = self._spn_db.get(spn)
         if spn_def is not None:
             spn_name = spn_def.name
-        elif spn in FAULT_SPN_NAMES:
-            spn_name = FAULT_SPN_NAMES[spn]
         elif custom_fault_spns and spn in custom_fault_spns:
             spn_name = custom_fault_spns[spn]
+        elif spn in FAULT_SPN_NAMES:
+            spn_name = FAULT_SPN_NAMES[spn]
         else:
             spn_name = f"Unknown SPN {spn}"
 

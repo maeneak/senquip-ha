@@ -266,7 +266,7 @@ def _signal_label(category: str, signal: DiscoveredSignal) -> str:
     return f"{category}: {signal.name}"
 
 
-@dataclass
+@dataclass(frozen=True)
 class _SignalChoices:
     """Select Signals options split into recognised signals and raw frames."""
 
@@ -276,28 +276,21 @@ class _SignalChoices:
     raw_defaults: list[str]
     hidden_empty: int = 0
 
-    def add(self, option: SelectOptionDict, selected: bool) -> None:
-        if _is_unrecognised_key(option["value"]):
-            self.raw_options.append(option)
-            if selected:
-                self.raw_defaults.append(option["value"])
-        else:
-            self.options.append(option)
-            if selected:
-                self.defaults.append(option["value"])
-
 
 def _signal_choices(
     discovered: dict[str, list[DiscoveredSignal]],
     is_default: Any,
     keep_keys: set[str],
+    retained: list[SelectOptionDict] | None = None,
 ) -> _SignalChoices:
     """Build Select Signals options from discovered signals.
 
     Unrecognised J1939 frames go to their own section. Those whose sample is
     all 0xFF carry no data and are hidden, unless already selected (``keep_keys``).
+    ``retained`` options (selected before, absent from the sample) are added ticked.
     """
-    choices = _SignalChoices([], [], [], [])
+    hidden_empty = 0
+    entries: list[tuple[SelectOptionDict, bool]] = []
     for category, signals in discovered.items():
         for signal in signals:
             if (
@@ -305,13 +298,26 @@ def _signal_choices(
                 and is_all_ff_sample(signal.sample_value)
                 and signal.key not in keep_keys
             ):
-                choices.hidden_empty += 1
+                hidden_empty += 1
                 continue
-            choices.add(
-                SelectOptionDict(value=signal.key, label=_signal_label(category, signal)),
-                bool(is_default(signal)),
+            entries.append(
+                (
+                    SelectOptionDict(value=signal.key, label=_signal_label(category, signal)),
+                    bool(is_default(signal)),
+                )
             )
-    return choices
+    entries.extend((option, True) for option in retained or [])
+
+    options: list[SelectOptionDict] = []
+    defaults: list[str] = []
+    raw_options: list[SelectOptionDict] = []
+    raw_defaults: list[str] = []
+    for option, selected in entries:
+        raw = _is_unrecognised_key(option["value"])
+        (raw_options if raw else options).append(option)
+        if selected:
+            (raw_defaults if raw else defaults).append(option["value"])
+    return _SignalChoices(options, defaults, raw_options, raw_defaults, hidden_empty)
 
 
 def _signal_schema(choices: _SignalChoices) -> vol.Schema:
@@ -878,12 +884,6 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
             )
 
         current_selected = set(previous_selected)
-        choices = _signal_choices(
-            self._discovered_signals,
-            lambda signal: signal.key in current_selected
-            or (not current_selected and signal.default_selected),
-            current_selected,
-        )
         discovered_keys = {
             signal.key for signals in self._discovered_signals.values() for signal in signals
         }
@@ -893,8 +893,13 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
             self._port_configs,
             self._available_profiles,
         )
-        for option in retained:
-            choices.add(option, True)
+        choices = _signal_choices(
+            self._discovered_signals,
+            lambda signal: signal.key in current_selected
+            or (not current_selected and signal.default_selected),
+            current_selected,
+            retained,
+        )
         retained_note = ""
         if retained:
             subject = (

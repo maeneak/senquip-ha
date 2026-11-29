@@ -256,7 +256,7 @@ class J1939CANProtocol:
         decoder: J1939Decoder,
     ) -> list[ProtocolDiscoveredSignal]:
         discovered: list[ProtocolDiscoveredSignal] = []
-        seen_spns: set[int] = set()
+        spn_index: dict[int, int] = {}  # SPN -> index of its signal
         raw_index: dict[int, int] = {}  # PGN -> index of its raw signal
         dm53_by_source: dict[int, dict[str, Any]] = {}
 
@@ -284,9 +284,15 @@ class J1939CANProtocol:
 
             if decoded:
                 for spn_num, spn_value in decoded.items():
-                    if spn_num in seen_spns:
+                    if spn_num in spn_index:
+                        # Several sources send this SPN: use a value if any has one
+                        index = spn_index[spn_num]
+                        if discovered[index].sample_value is None and spn_value is not None:
+                            discovered[index] = replace(
+                                discovered[index], sample_value=spn_value, default_selected=True
+                            )
                         continue
-                    seen_spns.add(spn_num)
+                    spn_index[spn_num] = len(discovered)
                     spn_def = decoder.get_spn_def(spn_num)
                     name = f"SPN {spn_num}"
                     unit = None
@@ -450,6 +456,7 @@ class J1939CANProtocol:
             dm53 = _dm53_report(decoder, port_id, can_id, hex_data)
             if dm53 is not None:
                 has_valid_data = True
+                frame_diag["known"] = True
                 frame_diag["dm53"] = dm53
                 previous = dm53_by_source.get(source)
                 if previous is None or not previous["multi_packet"]:
@@ -547,7 +554,11 @@ class J1939CANProtocol:
                     values[key] = spn_value
             if not decoded:
                 raw_key = f"can.{port_id}.j1939.raw.{pgn}"
-                if raw_key in selected_signals:
+                # Several sources can share a raw key; one with data wins over
+                # an all-FF frame in the same payload (as in discovery)
+                if raw_key in selected_signals and (
+                    raw_key not in values or not is_all_ff_sample(hex_data)
+                ):
                     values[raw_key] = hex_data
             diagnostics.append(frame_diag)
 

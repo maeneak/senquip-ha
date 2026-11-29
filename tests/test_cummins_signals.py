@@ -242,3 +242,33 @@ def test_hacs_minimum_supports_config_flow_sections():
 
     minimum = json.loads(Path("hacs.json").read_text(encoding="utf-8"))["homeassistant"]
     assert tuple(int(part) for part in minimum.split(".")[:2]) >= (2024, 8)
+
+
+def test_spn_sample_taken_from_a_source_with_a_value():
+    frames = [
+        {"id": 0x18FEEE00, "data": "7BFFFFFFFFFFFFFF"},  # ET1 SA 0x00: oil temp N/A
+        {"id": 0x18FEEE01, "data": "7BFFC026FFFFFFFF"},  # ET1 SA 0x01: oil temp set
+    ]
+    signals = {s.key: s for s in J1939.discover_signals(frames, "can2", MAN)}
+    oil = signals["can.can2.j1939.spn175"]
+    assert oil.sample_value is not None
+    assert oil.default_selected is True
+
+
+def test_profile_fault_name_beats_built_in_name():
+    from custom_components.senquip.can_protocols.j1939.decoder import FAULT_SPN_NAMES
+
+    assert 3597 in FAULT_SPN_NAMES
+    text = BASE.get_fault_description(3597, 2, {3597: "Cummins 1117"})
+    assert text.startswith("SPN 3597: Cummins 1117")
+
+
+def test_raw_value_prefers_source_with_data():
+    frames = [(0x18E0002B, "FFFFFFFFFFF0FFFF"), (0x18E0FF00, "FFFFFFFFFFFFFFFF")]
+    values, _, _ = _runtime(frames, ["can.can1.j1939.raw.57344"])
+    assert values["can.can1.j1939.raw.57344"] == "FFFFFFFFFFF0FFFF"
+
+
+def test_dm53_bam_frame_counted_as_known_in_diagnostics():
+    _, diagnostics, _ = _runtime([(TP_CM, "200E0002FFD1FC00")], [], decoder=_fresh())
+    assert diagnostics[0]["known"] is True
