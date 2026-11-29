@@ -116,7 +116,7 @@ Use `Configure` on the integration entry to rediscover the device, change CAN pr
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
 - A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can only be selected in a later `Configure` with the ECU on
 
-Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deleted all of its entities. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
+Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deselected its signals, leaving all of its entities unavailable. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
 
 ## Important Breaking Change
 

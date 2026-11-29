@@ -2,7 +2,7 @@
 
 Senquip leaves a CAN port out of the payload while the ECU on it is powered
 off. Re-running Configure with the engine off used to switch the port off and
-delete every entity on it.
+deselect its signals, leaving every entity on it unavailable.
 """
 
 import asyncio
@@ -305,3 +305,15 @@ def test_raw_protocol_is_signal_decodable_only_for_its_raw_keys():
     nmea = get_can_protocol("nmea2000")
     assert nmea.is_signal_decodable("can.can1.nmea2000.raw.130306", None)
     assert not nmea.is_signal_decodable("can.can1.j1939.raw.130306", None)
+
+
+def test_j1939_dm1_and_raw_decodability_match_runtime():
+    j1939 = get_can_protocol("j1939")
+    base, _ = j1939.build_decoder([])
+    for field in ("active_fault", "active_fault_count", "red_stop", "mil", "occurrence_count"):
+        assert j1939.is_signal_decodable(f"can.can2.j1939.dm1.{field}", base)
+    assert not j1939.is_signal_decodable("can.can2.j1939.dm1.lamp_red", base)
+    # A defined PGN whose SPNs have no definitions still publishes its raw value
+    pgn_def = SimpleNamespace(spns=(999999,))
+    decoder = SimpleNamespace(get_pgn_def=lambda pgn: pgn_def, get_spn_def=lambda spn: None)
+    assert j1939.is_signal_decodable("can.can2.j1939.raw.65308", decoder)
