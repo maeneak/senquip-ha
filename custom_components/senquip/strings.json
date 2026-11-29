@@ -66,7 +66,7 @@
             },
             "configure_ports": {
                 "title": "Configure Ports",
-                "description": "Configure active CAN ports by selecting the protocol and optional profile overlays. Only profiles matching the selected protocol will be applied.",
+                "description": "Configure active CAN ports by selecting the protocol and optional profile overlays. Only profiles matching the selected protocol will be applied.\n\n{silent_ports}",
                 "data": {
                     "port_configs": "Port Configuration",
                     "protocol_can1": "CAN 1 Protocol",
@@ -83,7 +83,7 @@
             },
             "select_signals": {
                 "title": "Select Signals",
-                "description": "Found {signal_count} signals on device **{device_id}**. Update your signal selection.",
+                "description": "Found {signal_count} signals on device **{device_id}**. Update your signal selection.\n\n{retained_note}",
                 "data": {
                     "selected_signals": "Signals"
                 }
