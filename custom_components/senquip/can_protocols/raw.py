@@ -110,6 +110,11 @@ class RawCANProtocol:
     def reset_runtime_state(self, decoder: Any) -> None:
         """Raw protocols keep no state between payloads."""
 
+    def is_signal_decodable(self, signal_key: str, decoder: Any) -> bool:
+        """Raw protocols produce a value for any raw key of their own protocol."""
+        del decoder
+        return f".{self.protocol_id}.raw." in signal_key
+
     def resolve_signal_meta(self, signal_key: str, decoder: Any) -> SensorMeta:
         """Resolve metadata for raw-only protocol signal keys."""
         del decoder

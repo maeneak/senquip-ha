@@ -72,13 +72,17 @@
                     "protocol_can1": "CAN 1 Protocol",
                     "protocol_can2": "CAN 2 Protocol",
                     "profiles_can1": "CAN 1 Profiles",
-                    "profiles_can2": "CAN 2 Profiles"
+                    "profiles_can2": "CAN 2 Profiles",
+                    "keep_can1": "Keep CAN 1 enabled",
+                    "keep_can2": "Keep CAN 2 enabled"
                 },
                 "data_description": {
                     "protocol_can1": "Select the CAN protocol for CAN 1 port",
                     "protocol_can2": "Select the CAN protocol for CAN 2 port",
                     "profiles_can1": "Select profile overlays for CAN 1. Profiles not matching the selected protocol are ignored.",
-                    "profiles_can2": "Select profile overlays for CAN 2. Profiles not matching the selected protocol are ignored."
+                    "profiles_can2": "Select profile overlays for CAN 2. Profiles not matching the selected protocol are ignored.",
+                    "keep_can1": "CAN 1 sent no data during discovery. Turn off to remove the port and all of its entities.",
+                    "keep_can2": "CAN 2 sent no data during discovery. Turn off to remove the port and all of its entities."
                 }
             },
             "select_signals": {

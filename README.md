@@ -111,10 +111,10 @@ A CAN port only appears in the payload while something on that bus is transmitti
 
 Use `Configure` on the integration entry to rediscover the device, change CAN protocols or profiles, and add or remove signals. Discovery samples one payload, so a port or signal can be missing from it, for example when an engine ECU is powered off or a fault frame is not being sent at that moment. From 0.8.1:
 
-- A CAN port that is already set up stays enabled with its protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports
+- A CAN port that is already set up stays enabled with its protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports and shows a `Keep CAN n enabled` switch for each
+- To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and all of its entities are removed; its protocol and profiles are remembered and it is picked up again if it reports in a later `Configure`
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
-- To retire a silent port, untick all of its signals. The port is then switched off (its profiles are remembered for if it comes back)
-- CAN signals are dropped if you change the port to a different protocol
+- A CAN signal is dropped when the port can no longer produce it: you changed the port's protocol, or removed the profile that defines it
 
 Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deleted all of its entities. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
 

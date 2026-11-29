@@ -261,7 +261,8 @@ def _retained_signal_options(
 
     These stay ticked so saving the options flow does not delete their
     entities because a port was silent or a frame was not sent at that moment.
-    CAN signals are kept only while their port is active with the same protocol.
+    A CAN signal is kept only while its port is active with the same protocol
+    and the port's decoder (with its current profiles) can still produce it.
     """
     runtimes: dict[str, tuple[Any, Any] | None] = {}
     options: list[SelectOptionDict] = []
@@ -281,12 +282,15 @@ def _retained_signal_options(
                 built = _build_decoder_for_port(config, available_profiles)
                 runtimes[port_id] = (built[0], built[1]) if built is not None else None
             runtime = runtimes[port_id]
-            if runtime is not None:
-                protocol, decoder = runtime
-                try:
-                    name = protocol.resolve_signal_meta(key, decoder).name
-                except (ValueError, IndexError):
-                    name = key
+            if runtime is None:
+                continue
+            protocol, decoder = runtime
+            if not protocol.is_signal_decodable(key, decoder):
+                continue
+            try:
+                name = protocol.resolve_signal_meta(key, decoder).name
+            except (ValueError, IndexError):
+                name = key
         elif key == "event.main.last":
             name = "Last Event"
         elif key.startswith("internal.main."):
@@ -600,7 +604,9 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         )
         return (
             f"No data from {names} during discovery (is the engine ECU powered off?). "
-            "Saved settings and selected signals for these ports are kept."
+            "While kept enabled, a silent port keeps its selected signals unless you "
+            "change its protocol or remove the profile that defines them. "
+            "Turn the port off below to remove it and its entities."
         )
 
     async def async_step_init(
@@ -669,9 +675,14 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
                     for profile_name, profile in self._available_profiles.items()
                     if profile.base_protocol == protocol
                 }
+                # Only a silent port offers the keep toggle; turning it off
+                # switches the port off but remembers its protocol and profiles
+                keep = port not in self._silent_ports or bool(
+                    user_input.get(f"keep_{port}", True)
+                )
                 self._port_configs[port] = PortConfig(
                     family="can",
-                    active=True,
+                    active=keep,
                     protocol=protocol,
                     profiles=tuple(profile for profile in selected_profiles if profile in allowed_profiles),
                 )
@@ -705,6 +716,8 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         schema_dict: dict[Any, Any] = {}
         for port in active_can_ports:
             config = self._port_configs[port]
+            if port in self._silent_ports:
+                schema_dict[vol.Required(f"keep_{port}", default=True)] = bool
             protocol_id = config.protocol or CAN_PROTOCOL_J1939
             schema_dict[vol.Required(f"protocol_{port}", default=protocol_id)] = SelectSelector(
                 SelectSelectorConfig(
@@ -739,26 +752,10 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
 
         if user_input is not None:
             selected = user_input.get("selected_signals", [])
-            port_configs = dict(self._port_configs)
-            # A port that was silent during discovery is switched off only when
-            # the user unticked every signal it had: the way to retire a port
-            # whose ECU is gone.
-            for port_id in self._silent_ports:
-                prefix = f"can.{port_id}."
-                had_signals = any(key.startswith(prefix) for key in previous_selected)
-                has_signals = any(key.startswith(prefix) for key in selected)
-                if had_signals and not has_signals:
-                    config = port_configs[port_id]
-                    port_configs[port_id] = PortConfig(
-                        family=config.family,
-                        active=False,
-                        protocol=config.protocol,
-                        profiles=config.profiles,
-                    )
             new_data = {
                 **self._config_entry.data,
                 CONF_SELECTED_SIGNALS: selected,
-                CONF_PORT_CONFIGS: serialize_port_configs(port_configs),
+                CONF_PORT_CONFIGS: serialize_port_configs(self._port_configs),
             }
             self.hass.config_entries.async_update_entry(self._config_entry, data=new_data)
             await self.hass.config_entries.async_reload(self._config_entry.entry_id)
