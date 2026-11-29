@@ -81,8 +81,8 @@
                     "protocol_can2": "Select the CAN protocol for CAN 2 port",
                     "profiles_can1": "Select profile overlays for CAN 1. Profiles not matching the selected protocol are ignored.",
                     "profiles_can2": "Select profile overlays for CAN 2. Profiles not matching the selected protocol are ignored.",
-                    "keep_can1": "CAN 1 sent no data during discovery. Turn off to remove the port and all of its entities.",
-                    "keep_can2": "CAN 2 sent no data during discovery. Turn off to remove the port and all of its entities."
+                    "keep_can1": "CAN 1 sent no data during discovery. Turn off to stop using the port; its entities become unavailable and can be deleted.",
+                    "keep_can2": "CAN 2 sent no data during discovery. Turn off to stop using the port; its entities become unavailable and can be deleted."
                 }
             },
             "select_signals": {

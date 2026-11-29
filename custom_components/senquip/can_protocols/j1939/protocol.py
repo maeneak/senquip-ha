@@ -409,13 +409,14 @@ class J1939CANProtocol:
     def is_signal_decodable(self, signal_key: str, decoder: J1939Decoder) -> bool:
         """Return whether the decoder can still produce values for a signal key.
 
-        An SPN needs a definition (a profile SPN is lost when its profile is
-        removed). A raw PGN value is only produced while the PGN is undefined.
+        An SPN needs a definition carried by some PGN (a profile SPN is lost
+        when its profile is removed, and a profile can replace the PGN that
+        carried a standard SPN). A raw PGN value is only produced while the PGN
+        is undefined.
         """
         try:
             if ".spn" in signal_key:
-                spn_num = int(signal_key.rsplit(".spn", 1)[1])
-                return decoder.get_spn_def(spn_num) is not None
+                return decoder.is_spn_decoded(int(signal_key.rsplit(".spn", 1)[1]))
             if ".raw." in signal_key:
                 pgn = int(signal_key.rsplit(".raw.", 1)[1])
                 return decoder.get_pgn_def(pgn) is None

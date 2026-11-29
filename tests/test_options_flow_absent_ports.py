@@ -131,6 +131,14 @@ def test_merge_keeps_active_port_missing_from_sample():
     assert merged["gps"].active is False
 
 
+def test_merge_non_can_ports_follow_the_sample():
+    configs = build_default_port_configs({"internal": True, "gps": True, "can2": True})
+    merged, silent = _merge_detected_ports(configs, PAYLOAD_CAN2_OFF)
+    assert merged["gps"].active is False
+    assert merged["internal"].active is True
+    assert silent == ["can2"]
+
+
 def test_merge_activates_newly_present_port_and_reports_no_silent_ports():
     configs = build_default_port_configs({"internal": True, "can1": True})
     merged, silent = _merge_detected_ports(configs, PAYLOAD_CAN2_ON)
@@ -282,6 +290,10 @@ def test_j1939_is_signal_decodable_follows_profiles():
     assert not j1939.is_signal_decodable(MAN_ONLY_SPN, base)
     assert j1939.is_signal_decodable(MAN_ONLY_SPN, with_man)
     assert j1939.is_signal_decodable("can.can2.j1939.dm1.red_stop", base)
+    # The MAN overlay replaces the PGN carrying SPN 114: still defined, never decoded
+    assert with_man.get_spn_def(114) is not None
+    assert j1939.is_signal_decodable("can.can2.j1939.spn114", base)
+    assert not j1939.is_signal_decodable("can.can2.j1939.spn114", with_man)
     # A raw PGN only has a value while no definition decodes it
     assert base.get_pgn_def(65308) is None
     assert j1939.is_signal_decodable("can.can2.j1939.raw.65308", base)

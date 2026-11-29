@@ -215,11 +215,11 @@ def _merge_detected_ports(
 ) -> tuple[dict[str, PortConfig], list[str]]:
     """Combine saved port configs with the ports present in a sampled payload.
 
-    A port that was already active stays active when it is missing from the
-    sample: Senquip leaves a CAN port out of the payload while the ECU on it is
-    powered off, so one silent sample is no reason to drop the port's settings
-    and signals. Returns the merged configs and the active CAN ports that sent
-    no data in the sample.
+    An active CAN port stays active when it is missing from the sample:
+    Senquip leaves a CAN port out of the payload while the ECU on it is powered
+    off, so one silent sample is no reason to drop the port's settings and
+    signals. Other port families follow the sample. Returns the merged configs
+    and the active CAN ports that sent no data in the sample.
     """
     detected = _detect_active_ports(payload)
     silent_can_ports = [
@@ -232,7 +232,7 @@ def _merge_detected_ports(
     merged = {
         port_id: PortConfig(
             family=config.family,
-            active=detected.get(port_id, False) or config.active,
+            active=detected.get(port_id, False) or port_id in silent_can_ports,
             protocol=config.protocol,
             profiles=config.profiles,
         )
@@ -604,9 +604,10 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         )
         return (
             f"No data from {names} during discovery (is the engine ECU powered off?). "
-            "While kept enabled, a silent port keeps its selected signals unless you "
-            "change its protocol or remove the profile that defines them. "
-            "Turn the port off below to remove it and its entities."
+            "While kept enabled, a silent port keeps its selected signals, except any "
+            "that a change of protocol or profiles means it can no longer produce. "
+            "Turn the port off below to stop using it; its entities then become "
+            "unavailable and can be deleted."
         )
 
     async def async_step_init(
