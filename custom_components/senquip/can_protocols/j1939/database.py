@@ -188,7 +188,33 @@ PGN_DATABASE: dict[int, PGNDefinition] = {
         length=8,
         spns=(124, 126, 127, 177),
     ),
+    # PGN 64914 - Engine Operating Information
+    64914: PGNDefinition(
+        pgn=64914,
+        name="Engine Operating Information",
+        acronym="EOI",
+        length=8,
+        spns=(3543,),
+    ),
+    # PGN 65252 - Shutdown
+    65252: PGNDefinition(
+        pgn=65252,
+        name="Shutdown",
+        acronym="SHUTDN",
+        length=8,
+        spns=(1110, 1109),
+    ),
+    # PGN 65279 - Operator Indicators (sent intermittently by Cummins)
+    65279: PGNDefinition(
+        pgn=65279,
+        name="Operator Indicators",
+        acronym="OI",
+        length=8,
+        spns=(97,),
+    ),
 }
+
+_NO_YES: dict[int, str] = {0: "No", 1: "Yes"}
 
 
 # ---------------------------------------------------------------------------
@@ -1243,5 +1269,73 @@ SPN_DATABASE: dict[int, SPNDefinition] = {
         unit="deg C",
         min_value=-273,
         max_value=1735,
+    ),
+    # ===== PGN 64914 - EOI =====
+    3543: SPNDefinition(
+        spn=3543,
+        name="Engine Operating State",
+        pgn=64914,
+        start_byte=1,
+        start_bit=1,
+        bit_length=4,
+        resolution=1,
+        offset=0,
+        unit="",
+        min_value=0,
+        max_value=15,
+        states={
+            0: "Engine Stopped",
+            1: "Pre-Start",
+            2: "Starting",
+            3: "Warm-Up",
+            4: "Running",
+            5: "Cool-Down",
+            6: "Engine Stopping",
+            7: "Post-Run",
+        },
+    ),
+    # ===== PGN 65252 - SHUTDN =====
+    1110: SPNDefinition(
+        spn=1110,
+        name="Engine Protection System has Shutdown Engine",
+        pgn=65252,
+        start_byte=5,
+        start_bit=1,
+        bit_length=2,
+        resolution=1,
+        offset=0,
+        unit="",
+        min_value=0,
+        max_value=3,
+        states=_NO_YES,
+    ),
+    1109: SPNDefinition(
+        spn=1109,
+        name="Engine Protection System Approaching Shutdown",
+        pgn=65252,
+        start_byte=5,
+        start_bit=3,
+        bit_length=2,
+        resolution=1,
+        offset=0,
+        unit="",
+        min_value=0,
+        max_value=3,
+        states=_NO_YES,
+    ),
+    # ===== PGN 65279 - OI =====
+    97: SPNDefinition(
+        spn=97,
+        name="Water In Fuel Indicator",
+        pgn=65279,
+        start_byte=1,
+        start_bit=1,
+        bit_length=2,
+        resolution=1,
+        offset=0,
+        unit="",
+        min_value=0,
+        max_value=3,
+        states=_NO_YES,
     ),
 }

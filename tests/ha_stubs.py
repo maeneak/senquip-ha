@@ -327,6 +327,14 @@ class HomeAssistant:
 FlowResult = dict
 
 
+class section:  # noqa: N801 - mirrors homeassistant.data_entry_flow.section
+    """Collapsible group of form fields."""
+
+    def __init__(self, schema, options=None):
+        self.schema = schema
+        self.options = options or {}
+
+
 # ---------------------------------------------------------------------------
 # homeassistant.helpers.selector
 # ---------------------------------------------------------------------------

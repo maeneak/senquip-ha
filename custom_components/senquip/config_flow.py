@@ -14,7 +14,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components import mqtt
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.data_entry_flow import FlowResult, section
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
@@ -239,6 +239,143 @@ def _merge_detected_ports(
         for port_id, config in port_configs.items()
     }
     return merged, silent_can_ports
+
+
+UNRECOGNISED_SECTION = "unrecognised"
+RAW_SIGNALS_FIELD = "raw_signals"
+
+
+def _is_unrecognised_key(signal_key: str) -> bool:
+    """A J1939 raw PGN key: a frame the decoder could not interpret.
+
+    Raw-only protocols (NMEA 2000 etc.) also use raw keys, but there raw is
+    the protocol's normal output, so those stay in the main list.
+    """
+    return ".j1939.raw." in signal_key
+
+
+def _is_empty_sample(sample: Any) -> bool:
+    """Whether a raw frame sample is all 0xFF: every field 'not available'."""
+    if not isinstance(sample, str):
+        return False
+    hex_digits = sample.rstrip(".").upper()
+    return bool(hex_digits) and set(hex_digits) == {"F"}
+
+
+def _signal_label(category: str, signal: DiscoveredSignal) -> str:
+    sample = signal.sample_value
+    if sample is not None and signal.unit:
+        return f"{category}: {signal.name} ({sample} {signal.unit})"
+    if sample is not None:
+        return f"{category}: {signal.name} ({sample})"
+    if category.startswith("CAN"):
+        return f"{category}: {signal.name} (not available)"
+    return f"{category}: {signal.name}"
+
+
+@dataclass
+class _SignalChoices:
+    """Select Signals options split into recognised signals and raw frames."""
+
+    options: list[SelectOptionDict]
+    defaults: list[str]
+    raw_options: list[SelectOptionDict]
+    raw_defaults: list[str]
+    hidden_empty: int = 0
+
+    def add(self, option: SelectOptionDict, selected: bool) -> None:
+        if _is_unrecognised_key(option["value"]):
+            self.raw_options.append(option)
+            if selected:
+                self.raw_defaults.append(option["value"])
+        else:
+            self.options.append(option)
+            if selected:
+                self.defaults.append(option["value"])
+
+
+def _signal_choices(
+    discovered: dict[str, list[DiscoveredSignal]],
+    is_default: Any,
+    keep_keys: set[str],
+) -> _SignalChoices:
+    """Build Select Signals options from discovered signals.
+
+    Unrecognised J1939 frames go to their own section. Those whose sample is
+    all 0xFF carry no data and are hidden, unless already selected (``keep_keys``).
+    """
+    choices = _SignalChoices([], [], [], [])
+    for category, signals in discovered.items():
+        for signal in signals:
+            if (
+                _is_unrecognised_key(signal.key)
+                and _is_empty_sample(signal.sample_value)
+                and signal.key not in keep_keys
+            ):
+                choices.hidden_empty += 1
+                continue
+            choices.add(
+                SelectOptionDict(value=signal.key, label=_signal_label(category, signal)),
+                bool(is_default(signal)),
+            )
+    return choices
+
+
+def _signal_schema(choices: _SignalChoices) -> vol.Schema:
+    """Select Signals form: recognised signals, then a section of raw frames."""
+    schema: dict[Any, Any] = {
+        vol.Required("selected_signals", default=choices.defaults): SelectSelector(
+            SelectSelectorConfig(
+                options=choices.options,
+                multiple=True,
+                mode=SelectSelectorMode.LIST,
+            )
+        )
+    }
+    if choices.raw_options:
+        schema[vol.Required(UNRECOGNISED_SECTION)] = section(
+            vol.Schema(
+                {
+                    vol.Optional(RAW_SIGNALS_FIELD, default=choices.raw_defaults): SelectSelector(
+                        SelectSelectorConfig(
+                            options=choices.raw_options,
+                            multiple=True,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+            {"collapsed": not choices.raw_defaults},
+        )
+    return vol.Schema(schema)
+
+
+def _unrecognised_note(choices: _SignalChoices) -> str:
+    parts: list[str] = []
+    if choices.raw_options:
+        parts.append(
+            "Frames the decoder does not recognise are listed as raw data under "
+            "*Unrecognised CAN frames*."
+        )
+    if choices.hidden_empty:
+        count = choices.hidden_empty
+        parts.append(
+            f"1 unrecognised frame that only reports *not available* (all FF) is hidden."
+            if count == 1
+            else f"{count} unrecognised frames that only report *not available* (all FF) "
+            "are hidden."
+        )
+    return " ".join(parts)
+
+
+def _selected_from_input(user_input: dict[str, Any]) -> list[str]:
+    """Selected keys from the main list plus the unrecognised-frames section."""
+    selected = list(user_input.get("selected_signals", []))
+    raw_section = user_input.get(UNRECOGNISED_SECTION) or {}
+    for key in raw_section.get(RAW_SIGNALS_FIELD, []):
+        if key not in selected:
+            selected.append(key)
+    return selected
 
 
 def _signal_category(signal_key: str) -> str:
@@ -484,51 +621,29 @@ class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         if user_input is not None:
-            selected = user_input.get("selected_signals", [])
             return self.async_create_entry(
                 title=self._device_name,
                 data={
                     CONF_MQTT_TOPIC: self._mqtt_topic,
                     CONF_DEVICE_ID: self._device_id,
                     CONF_DEVICE_NAME: self._device_name,
-                    CONF_SELECTED_SIGNALS: selected,
+                    CONF_SELECTED_SIGNALS: _selected_from_input(user_input),
                     CONF_PORT_CONFIGS: serialize_port_configs(self._port_configs),
                 },
             )
 
-        options: list[SelectOptionDict] = []
-        defaults: list[str] = []
-        for category, signals in self._discovered_signals.items():
-            for signal in signals:
-                sample = signal.sample_value
-                if sample is not None and signal.unit:
-                    label = f"{category}: {signal.name} ({sample} {signal.unit})"
-                elif sample is not None:
-                    label = f"{category}: {signal.name} ({sample})"
-                else:
-                    label = f"{category}: {signal.name}"
-                options.append(SelectOptionDict(value=signal.key, label=label))
-                if signal.default_selected:
-                    defaults.append(signal.key)
-
-        total_count = sum(len(items) for items in self._discovered_signals.values())
-        schema = vol.Schema(
-            {
-                vol.Required("selected_signals", default=defaults): SelectSelector(
-                    SelectSelectorConfig(
-                        options=options,
-                        multiple=True,
-                        mode=SelectSelectorMode.LIST,
-                    )
-                )
-            }
+        choices = _signal_choices(
+            self._discovered_signals,
+            lambda signal: signal.default_selected,
+            set(),
         )
         return self.async_show_form(
             step_id="select_signals",
-            data_schema=schema,
+            data_schema=_signal_schema(choices),
             description_placeholders={
-                "signal_count": str(total_count),
+                "signal_count": str(len(choices.options) + len(choices.raw_options)),
                 "device_id": self._device_id,
+                "unrecognised_note": _unrecognised_note(choices),
             },
         )
 
@@ -752,10 +867,9 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         previous_selected = normalize_selected_signals(self._config_entry.data)
 
         if user_input is not None:
-            selected = user_input.get("selected_signals", [])
             new_data = {
                 **self._config_entry.data,
-                CONF_SELECTED_SIGNALS: selected,
+                CONF_SELECTED_SIGNALS: _selected_from_input(user_input),
                 CONF_PORT_CONFIGS: serialize_port_configs(self._port_configs),
             }
             self.hass.config_entries.async_update_entry(self._config_entry, data=new_data)
@@ -771,33 +885,23 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
             )
 
         current_selected = set(previous_selected)
-        options: list[SelectOptionDict] = []
-        defaults: list[str] = []
-        discovered_keys: set[str] = set()
-        for category, signals in self._discovered_signals.items():
-            for signal in signals:
-                discovered_keys.add(signal.key)
-                sample = signal.sample_value
-                if sample is not None and signal.unit:
-                    label = f"{category}: {signal.name} ({sample} {signal.unit})"
-                elif sample is not None:
-                    label = f"{category}: {signal.name} ({sample})"
-                else:
-                    label = f"{category}: {signal.name}"
-                options.append(SelectOptionDict(value=signal.key, label=label))
-                if signal.key in current_selected or (
-                    not current_selected and signal.default_selected
-                ):
-                    defaults.append(signal.key)
-
+        choices = _signal_choices(
+            self._discovered_signals,
+            lambda signal: signal.key in current_selected
+            or (not current_selected and signal.default_selected),
+            current_selected,
+        )
+        discovered_keys = {
+            signal.key for signals in self._discovered_signals.values() for signal in signals
+        }
         retained = _retained_signal_options(
             previous_selected,
             discovered_keys,
             self._port_configs,
             self._available_profiles,
         )
-        options.extend(retained)
-        defaults.extend(option["value"] for option in retained)
+        for option in retained:
+            choices.add(option, True)
         retained_note = ""
         if retained:
             subject = (
@@ -810,25 +914,15 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
                 "They stay selected; untick any you no longer want."
             )
 
-        total_count = sum(len(items) for items in self._discovered_signals.values())
-        schema = vol.Schema(
-            {
-                vol.Required("selected_signals", default=defaults): SelectSelector(
-                    SelectSelectorConfig(
-                        options=options,
-                        multiple=True,
-                        mode=SelectSelectorMode.LIST,
-                    )
-                )
-            }
-        )
+        shown = len(choices.options) + len(choices.raw_options) - len(retained)
         return self.async_show_form(
             step_id="select_signals",
-            data_schema=schema,
+            data_schema=_signal_schema(choices),
             description_placeholders={
-                "signal_count": str(total_count),
+                "signal_count": str(shown),
                 "device_id": self._device_id,
                 "retained_note": retained_note,
+                "unrecognised_note": _unrecognised_note(choices),
             },
         )
 

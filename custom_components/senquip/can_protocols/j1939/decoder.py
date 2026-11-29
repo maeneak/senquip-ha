@@ -13,6 +13,21 @@ _LOGGER = logging.getLogger(__name__)
 # DM1 — Diagnostic Message 1 (Active Diagnostic Trouble Codes)
 DM1_PGN = 65226
 
+# DM53 — Active Service Only DTCs (J1939-73). Same layout as DM1; these faults
+# light no lamp, so they never appear in DM1
+DM53_PGN = 64721
+
+# Names for standard fault SPNs that have no decodable definition here, used
+# in fault descriptions. 3597: Cummins fault 1117 with FMI 2 ("Power Supply
+# Lost With Ignition On"), seen as a DM53 service-only fault on the gensets
+FAULT_SPN_NAMES: dict[int, str] = {
+    3597: "ECU Power Output Supply Voltage #1",
+}
+
+# Highest valid raw value of a multi-byte continuous parameter (J1939-71).
+# Above it is reserved, then error indicators (0xFE..), then not available (0xFF..)
+_MULTI_BYTE_VALID_MAX: dict[int, int] = {16: 0xFAFF, 24: 0xFAFFFF, 32: 0xFAFFFFFF}
+
 # Transport Protocol Connection Management (J1939-21). DM1 with 2+ DTCs is sent
 # as a BAM: a TP.CM announcement followed by TP.DT packets.
 TP_CM_PGN = 60416
@@ -218,6 +233,17 @@ class J1939Decoder:
         if raw_value == error_indicator:
             return None
 
+        # Multi-byte continuous values: the whole range above the valid maximum
+        # is reserved / error / not available (e.g. 0xFF00 is not 1767 deg C)
+        valid_max = _MULTI_BYTE_VALID_MAX.get(spn_def.bit_length)
+        if (
+            valid_max is not None
+            and spn_def.states is None
+            and spn_def.start_bit == 1
+            and raw_value > valid_max
+        ):
+            return None
+
         # State-mapped SPNs return a human-readable string
         if spn_def.states is not None:
             return spn_def.states.get(raw_value)
@@ -300,8 +326,9 @@ class J1939Decoder:
 
         Looks up the SPN name from (in order):
         1. The SPN database (standard SPNs)
-        2. The custom_fault_spns dict (manufacturer-proprietary SPNs)
-        3. Falls back to "Unknown SPN {num}"
+        2. FAULT_SPN_NAMES (standard SPNs only seen in fault codes)
+        3. The custom_fault_spns dict (manufacturer-proprietary SPNs)
+        4. Falls back to "Unknown SPN {num}"
 
         Returns:
             e.g. "SPN 520198: Emergency Stop (FMI 2: Data Erratic/Incorrect)"
@@ -313,6 +340,8 @@ class J1939Decoder:
         spn_def = self._spn_db.get(spn)
         if spn_def is not None:
             spn_name = spn_def.name
+        elif spn in FAULT_SPN_NAMES:
+            spn_name = FAULT_SPN_NAMES[spn]
         elif custom_fault_spns and spn in custom_fault_spns:
             spn_name = custom_fault_spns[spn]
         else:
@@ -323,12 +352,13 @@ class J1939Decoder:
         return f"SPN {spn}: {spn_name} (FMI {fmi}: {fmi_desc})"
 
     @staticmethod
-    def decode_dm1_bam(data_bytes: bytes) -> int | None:
-        """Return the DTC count if a TP.CM frame is a BAM announcing a DM1.
+    def decode_dm1_bam(data_bytes: bytes, dtc_pgn: int = DM1_PGN) -> int | None:
+        """Return the DTC count if a TP.CM frame is a BAM announcing ``dtc_pgn``.
 
+        ``dtc_pgn`` is a DTC message with the DM1 layout (DM1, or DM53).
         TP.CM BAM layout (J1939-21): byte 1 control (0x20), bytes 2-3 total
         message size (LE), byte 4 packet count, byte 5 reserved, bytes 6-8 PGN
-        (LE). A DM1 message is 2 lamp bytes plus 4 bytes per DTC.
+        (LE). A DM1-layout message is 2 lamp bytes plus 4 bytes per DTC.
 
         Only the announcement is decoded: a Senquip payload holds one frame per
         CAN ID, so the TP.DT packets carrying the DTCs cannot be reassembled.
@@ -336,7 +366,7 @@ class J1939Decoder:
         if len(data_bytes) < 8 or data_bytes[0] != TP_CM_BAM:
             return None
         pgn = data_bytes[5] | (data_bytes[6] << 8) | (data_bytes[7] << 16)
-        if pgn != DM1_PGN:
+        if pgn != dtc_pgn:
             return None
         size = data_bytes[1] | (data_bytes[2] << 8)
         if size < 6:

@@ -31,6 +31,12 @@ The integration subscribes to MQTT telemetry, supports protocol-based CAN decodi
   - Existing entries pick these up via the options flow (`Configure` -> rediscover -> select the new signals)
   - SPN 1483 was previously named `Source Address of Engine Controller` and recorded as a measurement. If you had it selected, Home Assistant reports that its state class was removed: fix it once from the repair prompt or `Developer Tools -> Statistics`
 - MAN D2862 gearbox status (PGN 65308) shows `Not Reported` when the engine sets none of the neutral / forward / reverse flags
+- More standard J1939 signals, found on the Cummins QSB4.5 gensets (0.9.0):
+  - `Engine Operating State` (EOI, PGN 64914, SPN 3543): Engine Stopped, Pre-Start, Starting, Warm-Up, Running, Cool-Down, Engine Stopping, Post-Run
+  - `Engine Protection System has Shutdown Engine` and `Engine Protection System Approaching Shutdown` (SHUTDN, PGN 65252, SPNs 1110 / 1109): No / Yes
+  - `Water In Fuel Indicator` (PGN 65279, SPN 97): No / Yes. The Cummins only sends this frame now and then, so it may be missing from a discovery sample; once selected it is kept
+  - `Service-Only Fault` and `Service-Only Fault Count` (DM53, PGN 64721): active faults that light no lamp and so never appear in DM1 (for example SPN 3597 FMI 2, Cummins fault 1117 "Power Supply Lost With Ignition On"). Offered only when the ECU sends DM53; a multi-packet DM53 is counted but not described, like DM1
+- Values J1939 marks as reserved, error or not available are shown as unknown. Before 0.9.0 only the top two raw values of a 2- or 4-byte parameter were caught, so e.g. a not-available exhaust temperature (raw `0xFF00`) showed as 1767 °C
 - Profile overlays for CAN protocols via `custom_components/senquip/can_profiles/`
 - Options flow to rediscover and reconfigure protocols/signals without removing the integration (see [Changing signals later](#changing-signals-later))
 - Diagnostics output includes `selected_signals`, `port_configs`, and protocol-specific CAN summaries
@@ -104,6 +110,10 @@ actions:
    - Select protocol per active CAN port.
    - Optionally select matching profile overlays for the selected protocol.
 6. In `Select Signals`, choose which signals/entities to create.
+   - Recognised signals are in the main list. A J1939 signal the engine reports as not available is labelled `(not available)`
+   - Frames the J1939 decoder does not recognise are offered as raw data in a collapsed **Unrecognised CAN frames** section, not selected by default. Network frames (TP.CM, TP.DT, Request, ...) are named as such
+   - Unrecognised frames that are all `FF` (every field not available) are hidden, unless already selected
+   - Home Assistant cannot grey out individual options, hence the separate section
 
 A CAN port only appears in the payload while something on that bus is transmitting. Set the device up with the engine ECUs powered (key on), or a powered-off port is not offered.
 

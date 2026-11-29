@@ -36,9 +36,18 @@
             },
             "select_signals": {
                 "title": "Select Signals",
-                "description": "Found {signal_count} signals on device **{device_id}**. Select which signals to create.",
+                "description": "Found {signal_count} signals on device **{device_id}**. Select which signals to create.\n\n{unrecognised_note}",
                 "data": {
                     "selected_signals": "Signals"
+                },
+                "sections": {
+                    "unrecognised": {
+                        "name": "Unrecognised CAN frames",
+                        "description": "Raw data from frames the decoder cannot interpret. Not selected by default.",
+                        "data": {
+                            "raw_signals": "Raw frames"
+                        }
+                    }
                 }
             },
             "discovery_failed": {
@@ -87,9 +96,18 @@
             },
             "select_signals": {
                 "title": "Select Signals",
-                "description": "Found {signal_count} signals on device **{device_id}**. Update your signal selection.\n\n{retained_note}",
+                "description": "Found {signal_count} signals on device **{device_id}**. Update your signal selection.\n\n{retained_note}\n\n{unrecognised_note}",
                 "data": {
                     "selected_signals": "Signals"
+                },
+                "sections": {
+                    "unrecognised": {
+                        "name": "Unrecognised CAN frames",
+                        "description": "Raw data from frames the decoder cannot interpret. Not selected by default.",
+                        "data": {
+                            "raw_signals": "Raw frames"
+                        }
+                    }
                 }
             },
             "discovery_failed": {
