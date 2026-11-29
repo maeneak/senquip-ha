@@ -359,7 +359,7 @@ def _unrecognised_note(choices: _SignalChoices) -> str:
     if choices.hidden_empty:
         count = choices.hidden_empty
         parts.append(
-            f"1 unrecognised frame that only reports *not available* (all FF) is hidden."
+            "1 unrecognised frame that only reports *not available* (all FF) is hidden."
             if count == 1
             else f"{count} unrecognised frames that only report *not available* (all FF) "
             "are hidden."

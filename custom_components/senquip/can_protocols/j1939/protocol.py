@@ -520,6 +520,7 @@ class J1939CANProtocol:
                     dtc_count = None
                 if dtc_count is not None:
                     has_valid_data = True
+                    frame_diag["known"] = True
                     report = {
                         "multi_packet": True,
                         "dtc_count": dtc_count,

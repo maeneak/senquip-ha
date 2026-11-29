@@ -272,3 +272,18 @@ def test_raw_value_prefers_source_with_data():
 def test_dm53_bam_frame_counted_as_known_in_diagnostics():
     _, diagnostics, _ = _runtime([(TP_CM, "200E0002FFD1FC00")], [], decoder=_fresh())
     assert diagnostics[0]["known"] is True
+
+
+def test_truncated_sample_never_counts_as_all_ff():
+    from custom_components.senquip.can_protocols.base import is_all_ff_sample
+
+    assert is_all_ff_sample("FFFFFFFFFFFFFFFF")
+    assert not is_all_ff_sample("FFFFFFFFFFFFFFFF...")
+    assert not is_all_ff_sample("FF04FFFFFFFFFFFF")
+    assert not is_all_ff_sample(None)
+
+
+def test_dm1_bam_frame_counted_as_known_in_diagnostics():
+    # BAM announcing a 2-DTC DM1 (PGN 65226 = 0x00FECA)
+    _, diagnostics, _ = _runtime([(TP_CM, "200A0002FFCAFE00")], [], decoder=_fresh())
+    assert diagnostics[0]["known"] is True
