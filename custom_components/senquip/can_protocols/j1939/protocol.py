@@ -66,6 +66,18 @@ _DM1_LAMP_FIELDS: dict[str, str] = {
     "mil": "mil",
 }
 
+# Every port-level DM1 field _combine_dm1_reports can write
+_DM1_RUNTIME_FIELDS: frozenset[str] = frozenset(
+    {
+        *_DM1_LAMP_FIELDS.values(),
+        "active_fault",
+        "active_fault_count",
+        "active_spn",
+        "active_fmi",
+        "occurrence_count",
+    }
+)
+
 # When sources disagree, the port-level lamp shows the most severe state
 _LAMP_SEVERITY: dict[str, int] = {"Active": 3, "Unknown": 2, "Off": 1, "Not Available": 0}
 
@@ -405,6 +417,29 @@ class J1939CANProtocol:
     def reset_runtime_state(self, decoder: J1939Decoder) -> None:
         """Forget tracked DM1 sources (device offline / port unavailable)."""
         decoder.dm1_tracker.reset()
+
+    def is_signal_decodable(self, signal_key: str, decoder: J1939Decoder) -> bool:
+        """Return whether the decoder can still produce values for a signal key.
+
+        An SPN needs a definition carried by some PGN (a profile SPN is lost
+        when its profile is removed, and a profile can replace the PGN that
+        carried a standard SPN). A raw PGN value is only produced while
+        decode_frame yields nothing for the PGN: undefined, or none of its SPNs
+        defined. A DM1 key must be a field _combine_dm1_reports writes.
+        """
+        try:
+            if ".spn" in signal_key:
+                return decoder.is_spn_decoded(int(signal_key.rsplit(".spn", 1)[1]))
+            if ".raw." in signal_key:
+                pgn_def = decoder.get_pgn_def(int(signal_key.rsplit(".raw.", 1)[1]))
+                return pgn_def is None or not any(
+                    decoder.get_spn_def(spn) is not None for spn in pgn_def.spns
+                )
+        except ValueError:
+            return False
+        if ".dm1." in signal_key:
+            return signal_key.rsplit(".dm1.", 1)[1] in _DM1_RUNTIME_FIELDS
+        return False
 
     def resolve_signal_meta(self, signal_key: str, decoder: J1939Decoder) -> SensorMeta:
         if ".spn" in signal_key:

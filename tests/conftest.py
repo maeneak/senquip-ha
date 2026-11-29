@@ -103,10 +103,19 @@ _ha_helpers_event = ModuleType("homeassistant.helpers.event")
 _ha_helpers_event.async_call_later = ha_stubs.async_call_later
 
 # voluptuous stub
+class _VolMarker(str):
+    """Schema key that compares and hashes as its name but keeps the default."""
+
+    def __new__(cls, key, default=None, **kw):
+        marker = super().__new__(cls, key)
+        marker.default = default
+        return marker
+
+
 _vol = MagicMock()
 _vol.Schema = lambda x: x
-_vol.Required = lambda key, **kw: key
-_vol.Optional = lambda key, **kw: key
+_vol.Required = _VolMarker
+_vol.Optional = _VolMarker
 
 # Register all modules
 sys.modules.update({

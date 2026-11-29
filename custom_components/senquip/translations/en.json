@@ -66,24 +66,28 @@
             },
             "configure_ports": {
                 "title": "Configure Ports",
-                "description": "Configure active CAN ports by selecting the protocol and optional profile overlays. Only profiles matching the selected protocol will be applied.",
+                "description": "Configure active CAN ports by selecting the protocol and optional profile overlays. Only profiles matching the selected protocol will be applied.\n\n{silent_ports}",
                 "data": {
                     "port_configs": "Port Configuration",
                     "protocol_can1": "CAN 1 Protocol",
                     "protocol_can2": "CAN 2 Protocol",
                     "profiles_can1": "CAN 1 Profiles",
-                    "profiles_can2": "CAN 2 Profiles"
+                    "profiles_can2": "CAN 2 Profiles",
+                    "keep_can1": "Keep CAN 1 enabled",
+                    "keep_can2": "Keep CAN 2 enabled"
                 },
                 "data_description": {
                     "protocol_can1": "Select the CAN protocol for CAN 1 port",
                     "protocol_can2": "Select the CAN protocol for CAN 2 port",
                     "profiles_can1": "Select profile overlays for CAN 1. Profiles not matching the selected protocol are ignored.",
-                    "profiles_can2": "Select profile overlays for CAN 2. Profiles not matching the selected protocol are ignored."
+                    "profiles_can2": "Select profile overlays for CAN 2. Profiles not matching the selected protocol are ignored.",
+                    "keep_can1": "CAN 1 sent no data during discovery. Turn off to stop using the port; its entities become unavailable and can be deleted.",
+                    "keep_can2": "CAN 2 sent no data during discovery. Turn off to stop using the port; its entities become unavailable and can be deleted."
                 }
             },
             "select_signals": {
                 "title": "Select Signals",
-                "description": "Found {signal_count} signals on device **{device_id}**. Update your signal selection.",
+                "description": "Found {signal_count} signals on device **{device_id}**. Update your signal selection.\n\n{retained_note}",
                 "data": {
                     "selected_signals": "Signals"
                 }

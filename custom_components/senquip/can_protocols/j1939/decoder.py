@@ -151,6 +151,8 @@ class J1939Decoder:
         self._pgn_db = pgn_database if pgn_database is not None else PGN_DATABASE
         self._spn_db = spn_database if spn_database is not None else SPN_DATABASE
         self._dm1_config = dm1_config
+        # SPNs listed by some PGN; built on first use by is_spn_decoded
+        self._carried_spns: frozenset[int] | None = None
         # One decoder is built per port, so this tracks that port's DM1 sources
         self.dm1_tracker = DM1SourceTracker()
 
@@ -390,6 +392,20 @@ class J1939Decoder:
     def get_spn_def(self, spn_num: int) -> SPNDefinition | None:
         """Look up SPN definition by number."""
         return self._spn_db.get(spn_num)
+
+    def is_spn_decoded(self, spn_num: int) -> bool:
+        """Return whether decode_frame can produce this SPN.
+
+        It needs a definition and a PGN that lists it: a profile can replace
+        the PGN that carried a standard SPN, leaving the definition unused.
+        """
+        if spn_num not in self._spn_db:
+            return False
+        if self._carried_spns is None:
+            self._carried_spns = frozenset(
+                spn for pgn_def in self._pgn_db.values() for spn in pgn_def.spns
+            )
+        return spn_num in self._carried_spns
 
     def decode_frame(self, can_id: int, hex_data: str) -> dict[int, float | str | None]:
         """Decode all known SPNs from a single CAN frame.

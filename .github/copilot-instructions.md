@@ -24,7 +24,7 @@ Data flow:
 | Module | Role |
 | --- | --- |
 | `custom_components/senquip/__init__.py` | Coordinator runtime. Builds per-port protocol decoders from `port_configs`; parses payload to canonical signal keys. |
-| `custom_components/senquip/config_flow.py` | Config flow and options flow: `user -> discover -> configure_ports -> select_signals`. |
+| `custom_components/senquip/config_flow.py` | Config flow and options flow: `user -> discover -> configure_ports -> select_signals`. Discovery samples one payload. In the options flow, `_merge_detected_ports` keeps already-active ports active when absent from the sample (Senquip omits a CAN port while its ECU is off) and lists them as silent; `configure_ports` shows a `keep_<port>` toggle for silent ports only (off = port inactive, protocol/profiles remembered; HA leaves the old entities unavailable in the registry). Non-CAN ports follow the sample. `_retained_signal_options` keeps previously selected signals missing from the sample ticked as `(not reporting now)`; CAN keys only while the port is active with the same protocol and `CANProtocol.is_signal_decodable` is true for the current decoder (J1939: `J1939Decoder.is_spn_decoded`, an SPN defined and listed by some PGN, so profile SPNs drop with their profile and a standard SPN drops when a profile replaces its PGN; a J1939 raw PGN drops once a definition decodes it). |
 | `custom_components/senquip/const.py` | Config keys, known port families, `PortConfig`, `SensorMeta`, internal sensor metadata, SPN-to-HA unit mapping. |
 | `custom_components/senquip/sensor.py` | Metadata resolution from canonical keys and device grouping (base + CAN sub-devices). |
 | `custom_components/senquip/fault_history.py` | Pure-Python persistent DM1 fault log used by the fault history sensor. |
@@ -122,6 +122,7 @@ Current notable tests:
 - `tests/test_can_protocol_registry.py`
 - `tests/test_config_flow_ports.py`
 - `tests/test_config_flow_steps.py`
+- `tests/test_options_flow_absent_ports.py`
 - `tests/test_raw_protocol.py`
 - `tests/test_fault_history.py`
 - `tests/test_dm1_followups.py`

@@ -32,7 +32,7 @@ The integration subscribes to MQTT telemetry, supports protocol-based CAN decodi
   - SPN 1483 was previously named `Source Address of Engine Controller` and recorded as a measurement. If you had it selected, Home Assistant reports that its state class was removed: fix it once from the repair prompt or `Developer Tools -> Statistics`
 - MAN D2862 gearbox status (PGN 65308) shows `Not Reported` when the engine sets none of the neutral / forward / reverse flags
 - Profile overlays for CAN protocols via `custom_components/senquip/can_profiles/`
-- Options flow to rediscover and reconfigure protocols/signals without removing the integration
+- Options flow to rediscover and reconfigure protocols/signals without removing the integration (see [Changing signals later](#changing-signals-later))
 - Diagnostics output includes `selected_signals`, `port_configs`, and protocol-specific CAN summaries
 
 ## Fault events
@@ -104,6 +104,19 @@ actions:
    - Select protocol per active CAN port.
    - Optionally select matching profile overlays for the selected protocol.
 6. In `Select Signals`, choose which signals/entities to create.
+
+A CAN port only appears in the payload while something on that bus is transmitting. Set the device up with the engine ECUs powered (key on), or a powered-off port is not offered.
+
+### Changing signals later
+
+Use `Configure` on the integration entry to rediscover the device, change CAN protocols or profiles, and add or remove signals. Discovery samples one payload, so a port or signal can be missing from it, for example when an engine ECU is powered off or a fault frame is not being sent at that moment. From 0.8.1:
+
+- A CAN port that is already set up stays enabled with its protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports and shows a `Keep CAN n enabled` switch for each
+- To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and its signals are switched off; their entities become unavailable and can be deleted from the entity settings. The protocol and profiles are remembered, and the port is picked up again if it reports in a later `Configure`
+- Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
+- A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can only be selected in a later `Configure` with the ECU on
+
+Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deselected its signals, leaving all of its entities unavailable. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
 
 ## Important Breaking Change
 
