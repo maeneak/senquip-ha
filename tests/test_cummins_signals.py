@@ -126,31 +126,78 @@ def test_dm53_not_offered_without_a_dm53_frame():
     assert not any(".dm53." in s.key for s in signals)
 
 
+DM53_KEYS = ["can.can1.j1939.dm53.active_fault", "can.can1.j1939.dm53.active_fault_count"]
+
+
+def _fresh():
+    return J1939.build_decoder([])[0]
+
+
 def test_dm53_runtime_values():
-    keys = ["can.can1.j1939.dm53.active_fault", "can.can1.j1939.dm53.active_fault_count"]
-    values, diagnostics, valid = _runtime([(DM53, STBD_GENSET_DM53)], keys)
+    keys = DM53_KEYS
+    decoder = _fresh()
+    values, diagnostics, valid = _runtime([(DM53, STBD_GENSET_DM53)], keys, decoder=decoder)
     assert valid
     assert values[keys[0]].startswith("SPN 3597:")
     assert values[keys[1]] == 1
     assert diagnostics[0]["known"] is True
     assert diagnostics[0]["dm53"]["occurrence_count"] == 3
 
-    values, _, _ = _runtime([(DM53, PORT_GENSET_DM53)], keys)
+    values, _, _ = _runtime([(DM53, PORT_GENSET_DM53)], keys, decoder=decoder)
     assert values == {keys[0]: "No Active Fault", keys[1]: 0}
 
     # No DM53 in the payload: values are left as they were
-    values, _, _ = _runtime([(EOI, "F40100FFFFFFFFFF")], keys)
+    values, _, _ = _runtime([(EOI, "F40100FFFFFFFFFF")], keys, decoder=decoder)
     assert values == {}
+
+
+def test_dm53_fault_ages_out_when_ecu_stops_sending():
+    decoder = _fresh()
+    values, _, _ = _runtime([(DM53, STBD_GENSET_DM53)], DM53_KEYS, decoder=decoder)
+    assert values[DM53_KEYS[1]] == 1
+    for _ in range(5):  # tolerated misses
+        values, _, _ = _runtime([(EOI, "F00100FFFFFFFFFF")], DM53_KEYS, decoder=decoder)
+        assert values == {}
+    values, _, _ = _runtime([(EOI, "F00100FFFFFFFFFF")], DM53_KEYS, decoder=decoder)
+    assert values == {DM53_KEYS[0]: "No DM53 Received"}
+
+
+def test_dm53_tracker_reset_with_runtime_state():
+    decoder = _fresh()
+    _runtime([(DM53, STBD_GENSET_DM53)], DM53_KEYS, decoder=decoder)
+    J1939.reset_runtime_state(decoder)
+    assert decoder.dm53_tracker.update({}) == ([], False)
+
+
+def test_dm53_discovery_counts_one_report_per_source():
+    frames = [
+        {"id": DM53, "data": STBD_GENSET_DM53},  # 1 DTC, SA 0x00
+        {"id": TP_CM, "data": "200E0002FFD1FC00"},  # BAM: 3 DTCs, SA 0x00
+    ]
+    signals = {s.key: s for s in J1939.discover_signals(frames, "can1", _fresh())}
+    assert signals["can.can1.j1939.dm53.active_fault_count"].sample_value == 3
 
 
 def test_dm53_multi_packet_is_counted():
     # BAM: 14 bytes = 2 lamp bytes + 3 DTCs, announcing PGN 64721 (0x00FCD1)
     bam = "200E0002FFD1FC00"
     keys = ["can.can1.j1939.dm53.active_fault", "can.can1.j1939.dm53.active_fault_count"]
-    values, _, _ = _runtime([(TP_CM, bam)], keys)
+    values, _, _ = _runtime([(TP_CM, bam)], keys, decoder=_fresh())
     assert values == {keys[0]: "3 Active Faults (details not decoded)", keys[1]: 3}
     # A DM53 BAM is not a DM1
     assert J1939Decoder.decode_dm1_bam(bytes.fromhex(bam)) is None
+
+
+def test_dm1_and_dm53_raw_keys_never_decodable():
+    # Selected as raw before 0.9.0; never published raw, so Configure drops them
+    assert not J1939.is_signal_decodable("can.can1.j1939.raw.64721", BASE)
+    assert not J1939.is_signal_decodable("can.can1.j1939.raw.65226", BASE)
+    assert J1939.is_signal_decodable("can.can1.j1939.raw.64966", BASE)
+
+
+def test_newly_decoded_pgns_raw_keys_no_longer_decodable():
+    for pgn in (64914, 65252, 65279):
+        assert not J1939.is_signal_decodable(f"can.can1.j1939.raw.{pgn}", BASE)
 
 
 def test_dm53_keys_decodable_and_named():
@@ -184,7 +231,14 @@ def test_network_frames_named():
 
 
 def test_service_only_fault_named():
-    values, _, _ = _runtime([(DM53, STBD_GENSET_DM53)], ["can.can1.j1939.dm53.active_fault"])
+    values, _, _ = _runtime([(DM53, STBD_GENSET_DM53)], ["can.can1.j1939.dm53.active_fault"], decoder=_fresh())
     assert values["can.can1.j1939.dm53.active_fault"] == (
         "SPN 3597: ECU Power Output Supply Voltage #1 (FMI 2: Data Erratic/Incorrect)"
     )
+
+
+def test_hacs_minimum_supports_config_flow_sections():
+    import json
+
+    minimum = json.loads(Path("hacs.json").read_text(encoding="utf-8"))["homeassistant"]
+    assert tuple(int(part) for part in minimum.split(".")[:2]) >= (2024, 8)

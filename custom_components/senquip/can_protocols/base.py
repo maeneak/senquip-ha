@@ -17,6 +17,17 @@ class ProtocolDiscoveredSignal:
     default_selected: bool
 
 
+def is_all_ff_sample(sample: Any) -> bool:
+    """Whether a raw frame sample (hex, maybe ending in "...") is all 0xFF.
+
+    Every J1939 field set to 'not available': the frame carries no data.
+    """
+    if not isinstance(sample, str):
+        return False
+    digits = sample.rstrip(".").upper()
+    return bool(digits) and set(digits) == {"F"}
+
+
 class CANProtocol(Protocol):
     """Interface implemented by all CAN protocol handlers."""
 

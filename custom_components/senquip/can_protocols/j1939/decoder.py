@@ -168,8 +168,9 @@ class J1939Decoder:
         self._dm1_config = dm1_config
         # SPNs listed by some PGN; built on first use by is_spn_decoded
         self._carried_spns: frozenset[int] | None = None
-        # One decoder is built per port, so this tracks that port's DM1 sources
+        # One decoder is built per port, so these track that port's DM1 / DM53 sources
         self.dm1_tracker = DM1SourceTracker()
+        self.dm53_tracker = DM1SourceTracker()
 
     @staticmethod
     def extract_pgn(can_id: int) -> tuple[int, int, int]:

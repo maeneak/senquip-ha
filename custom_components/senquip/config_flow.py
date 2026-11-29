@@ -23,6 +23,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .can_profiles.loader import CANProfile, discover_profiles
+from .can_protocols.base import is_all_ff_sample
 from .can_protocols.registry import get_can_protocol, list_can_protocol_options
 from .const import (
     CAN_PORTS,
@@ -254,14 +255,6 @@ def _is_unrecognised_key(signal_key: str) -> bool:
     return ".j1939.raw." in signal_key
 
 
-def _is_empty_sample(sample: Any) -> bool:
-    """Whether a raw frame sample is all 0xFF: every field 'not available'."""
-    if not isinstance(sample, str):
-        return False
-    hex_digits = sample.rstrip(".").upper()
-    return bool(hex_digits) and set(hex_digits) == {"F"}
-
-
 def _signal_label(category: str, signal: DiscoveredSignal) -> str:
     sample = signal.sample_value
     if sample is not None and signal.unit:
@@ -309,7 +302,7 @@ def _signal_choices(
         for signal in signals:
             if (
                 _is_unrecognised_key(signal.key)
-                and _is_empty_sample(signal.sample_value)
+                and is_all_ff_sample(signal.sample_value)
                 and signal.key not in keep_keys
             ):
                 choices.hidden_empty += 1

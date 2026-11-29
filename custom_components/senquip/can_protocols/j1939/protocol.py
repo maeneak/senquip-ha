@@ -7,7 +7,7 @@ from typing import Any
 
 from ...const import SPN_STATE_CLASS_OVERRIDES, SPN_UNIT_TO_HA, EntityCategory, SensorDeviceClass, SensorMeta, SensorStateClass
 from ...can_profiles.loader import CANProfile
-from ..base import ProtocolDiscoveredSignal
+from ..base import ProtocolDiscoveredSignal, is_all_ff_sample
 from .database import PGN_DATABASE, SPN_DATABASE
 from .decoder import (
     DM1_PGN,
@@ -114,11 +114,6 @@ def _raw_sample(hex_data: str) -> str:
     return hex_data[:16] + ("..." if len(hex_data) > 16 else "")
 
 
-def _is_all_ff(hex_data: str) -> bool:
-    digits = hex_data.rstrip(".").upper()
-    return bool(digits) and set(digits) == {"F"}
-
-
 def _describe_faults(reports: list[dict[str, Any]]) -> tuple[int, list[dict[str, Any]], str]:
     """Total DTC count, single-frame reports with a fault, and a description.
 
@@ -144,8 +139,14 @@ def _describe_faults(reports: list[dict[str, Any]]) -> tuple[int, list[dict[str,
 
 
 def _combine_dm53_reports(port_id: str, reports: list[dict[str, Any]]) -> dict[str, Any]:
-    """Port-level service-only fault values from this payload's DM53 reports."""
+    """Port-level service-only fault values from the latest DM53 per source.
+
+    With no reports (every source aged out while the port is still live) the
+    state is unknown; the count is numeric and left unchanged.
+    """
     prefix = f"can.{port_id}.j1939.dm53."
+    if not reports:
+        return {prefix + "active_fault": "No DM53 Received"}
     total, _, description = _describe_faults(reports)
     return {prefix + "active_fault": description, prefix + "active_fault_count": total}
 
@@ -257,7 +258,7 @@ class J1939CANProtocol:
         discovered: list[ProtocolDiscoveredSignal] = []
         seen_spns: set[int] = set()
         raw_index: dict[int, int] = {}  # PGN -> index of its raw signal
-        dm53_reports: list[dict[str, Any]] = []
+        dm53_by_source: dict[int, dict[str, Any]] = {}
 
         for frame in frames:
             can_id = frame.get("id")
@@ -265,13 +266,15 @@ class J1939CANProtocol:
             if can_id is None or hex_data is None:
                 continue
 
-            _, pgn, _ = decoder.extract_pgn(can_id)
+            _, pgn, source = decoder.extract_pgn(can_id)
             if pgn == DM1_PGN:
                 continue
 
             dm53 = _dm53_report(decoder, port_id, can_id, hex_data)
             if dm53 is not None:
-                dm53_reports.append(dm53)
+                previous = dm53_by_source.get(source)
+                if previous is None or not previous["multi_packet"]:
+                    dm53_by_source[source] = dm53
             if pgn == DM53_PGN:
                 continue
 
@@ -305,7 +308,7 @@ class J1939CANProtocol:
                 # One raw key per PGN even when several sources send it; show
                 # a sample with data if any source has one
                 index = raw_index[pgn]
-                if _is_all_ff(str(discovered[index].sample_value)) and not _is_all_ff(hex_data):
+                if is_all_ff_sample(discovered[index].sample_value) and not is_all_ff_sample(hex_data):
                     discovered[index] = replace(
                         discovered[index], sample_value=_raw_sample(hex_data)
                     )
@@ -395,8 +398,8 @@ class J1939CANProtocol:
         )
 
         # Service-only faults are offered only when the ECU sends DM53
-        if dm53_reports:
-            combined = _combine_dm53_reports(port_id, dm53_reports)
+        if dm53_by_source:
+            combined = _combine_dm53_reports(port_id, list(dm53_by_source.values()))
             prefix = f"can.{port_id}.j1939.dm53."
             for field, meta in _DM53_META.items():
                 discovered.append(
@@ -557,10 +560,11 @@ class J1939CANProtocol:
                 if key in selected_signals:
                     values[key] = value
 
-        # DM53 is broadcast with every payload on the engines seen so far, so
-        # its values are only written when this payload carried one
-        if dm53_by_source:
-            combined = _combine_dm53_reports(port_id, list(dm53_by_source.values()))
+        # DM53 sources age out like DM1, so a fault cannot stick after its ECU
+        # stops sending DM53 while the port stays live
+        reports, dropped = decoder.dm53_tracker.update(dm53_by_source)
+        if dm53_by_source or dropped:
+            combined = _combine_dm53_reports(port_id, reports)
             for key, value in combined.items():
                 if key in selected_signals:
                     values[key] = value
@@ -568,8 +572,9 @@ class J1939CANProtocol:
         return values, diagnostics, has_valid_data
 
     def reset_runtime_state(self, decoder: J1939Decoder) -> None:
-        """Forget tracked DM1 sources (device offline / port unavailable)."""
+        """Forget tracked DM1 / DM53 sources (device offline / port unavailable)."""
         decoder.dm1_tracker.reset()
+        decoder.dm53_tracker.reset()
 
     def is_signal_decodable(self, signal_key: str, decoder: J1939Decoder) -> bool:
         """Return whether the decoder can still produce values for a signal key.
@@ -584,7 +589,10 @@ class J1939CANProtocol:
             if ".spn" in signal_key:
                 return decoder.is_spn_decoded(int(signal_key.rsplit(".spn", 1)[1]))
             if ".raw." in signal_key:
-                pgn_def = decoder.get_pgn_def(int(signal_key.rsplit(".raw.", 1)[1]))
+                pgn = int(signal_key.rsplit(".raw.", 1)[1])
+                if pgn in (DM1_PGN, DM53_PGN):
+                    return False  # decoded as DM1 / DM53, never published raw
+                pgn_def = decoder.get_pgn_def(pgn)
                 return pgn_def is None or not any(
                     decoder.get_spn_def(spn) is not None for spn in pgn_def.spns
                 )
