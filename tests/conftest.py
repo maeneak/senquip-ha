@@ -67,6 +67,7 @@ _ha_config_entries.OptionsFlow = ha_stubs.OptionsFlow
 # homeassistant.data_entry_flow
 _ha_flow = ModuleType("homeassistant.data_entry_flow")
 _ha_flow.FlowResult = ha_stubs.FlowResult
+_ha_flow.section = ha_stubs.section
 
 # homeassistant.helpers
 _ha_helpers = ModuleType("homeassistant.helpers")
