@@ -29,6 +29,7 @@ from .can_protocols.registry import get_can_protocol
 from .const import (
     CAN_PORTS,
     CAN_PROFILE_DIR,
+    CAN_PROTOCOL_J1939,
     CONF_DEVICE_ID,
     CONF_MQTT_TOPIC,
     CONF_PORT_CONFIGS,
@@ -172,6 +173,40 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.prune_can_catalogue(now)
         except Exception:  # noqa: BLE001 - recording must not stop sensor updates
             _LOGGER.exception("Could not record CAN frames for %s", self._device_id)
+
+    def describe_undecoded_can(self, port_id: str) -> dict[str, Any] | None:
+        """Report recorded data on a port that the decoder does not interpret.
+
+        Uses the port's running decoder, or for a port that is not set up, a
+        decoder built from its remembered protocol and profiles (J1939 when
+        it has none). Returns None without recorded frames or a report.
+        """
+        frames = self.can_catalogue.frames_for(port_id)
+        if not frames:
+            return None
+        runtime = self._can_runtime.get(port_id)
+        if runtime is not None:
+            protocol, decoder = runtime
+        else:
+            config = self._port_configs.get(port_id)
+            protocol_id = (config.protocol if config else None) or CAN_PROTOCOL_J1939
+            protocol = get_can_protocol(protocol_id)
+            if protocol is None:
+                return None
+            profiles = [
+                profile
+                for name in (config.profiles if config else ())
+                if (profile := self._available_profiles.get(name)) is not None
+                and profile.base_protocol == protocol_id
+            ]
+            decoder, _ = protocol.build_decoder(profiles)
+        describe = getattr(protocol, "describe_undecoded", None)
+        if describe is None:
+            return None
+        report = describe(frames, self.can_catalogue.last_seen(port_id), decoder)
+        if report is None:
+            return None
+        return {"protocol": protocol.protocol_id, "port_set_up": runtime is not None, **report}
 
     def get_can_runtime(self, port_id: str) -> tuple[Any, Any] | None:
         """Return protocol/decoder tuple for a CAN port if available."""

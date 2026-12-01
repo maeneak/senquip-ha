@@ -128,6 +128,8 @@ Use `Configure` on the integration entry to rediscover the device, change CAN pr
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
 - A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can be selected from recorded frames (0.10.0), or in a later `Configure` with the ECU on
 
+Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deselected its signals, leaving all of its entities unavailable. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
+
 ### Recorded CAN frames
 
 From 0.10.0 the integration keeps the latest frame of each CAN ID it receives on CAN 1 and CAN 2, whether or not the port is set up. `Configure` decodes these recorded frames together with the live sample, so CAN signals can be chosen outside engine running hours:
@@ -142,7 +144,18 @@ From 0.10.0 the integration keeps the latest frame of each CAN ID it receives on
 - The history is saved to `.storage` (`senquip.can_catalogue.<device_id>`) when a new CAN ID appears, a frame first carries data, or a frame has not been marked seen for an hour, at most every 10 minutes, and when Home Assistant stops or the entry reloads. It is deleted with the integration entry
 - The first setup cannot use recorded frames, since nothing is recorded until the integration is running
 
-Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deselected its signals, leaving all of its entities unavailable. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
+### Finding undecoded data
+
+For a J1939 port, the diagnostics download (`can_frame_history.<port>.undecoded`) lists recorded data the decoder does not interpret, to show what is worth adding to the J1939 database or a profile. It uses the port's protocol and profiles. A port that is not set up is analysed as J1939 with its remembered profiles (`port_set_up: false`); that is an assumption, so check `not_j1939` before trusting the lists.
+
+- `unknown_standard_pgns`: standard PGNs the engine sends that have no definition. Look them up in the SAE J1939 Digital Annex and add them to `can_protocols/j1939/database.py`. Each lists its sources, a sample per source, and `data_bytes`: the bytes that are not `FF` (not available) in any sample
+- `unknown_proprietary_pgns`: Proprietary A (`0xEF00`) and Proprietary B (`0xFF00`-`0xFFFF`) PGNs. Their layout is only in the engine maker's interface document; add them with a profile
+- `undecoded_bits_in_known_pgns`: bits of a defined PGN that no SPN definition covers but that carry data. J1939 sends unused bits as 1, so a 0 there is a parameter the database is missing. Each field gives its position (for example `byte 1 bits 5-8`) and raw value per source
+- `not_j1939`: traffic that is not J1939: data page 1 PGNs (NMEA 2000 / ISO 11783) and 11-bit identifiers (for example CANopen). Many entries here mean the port is not a J1939 bus
+
+Where one source sends a PGN under several CAN IDs (another priority, or to several destinations), its most recently seen frame is used.
+
+Network frames (TP.CM, TP.DT, ETP.CM, ETP.DT, Request, Request2, Transfer, Address Claim, Commanded Address, ACK), DM1 and DM53 are left out. Only one sample per CAN ID is recorded, so a field that happens to be all 1s at that moment is not found, and the report cannot say what a field means; that still needs the Digital Annex or the maker's document.
 
 ## Important Breaking Change
 
