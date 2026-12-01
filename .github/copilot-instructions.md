@@ -33,6 +33,7 @@ Data flow:
 | `custom_components/senquip/can_protocols/base.py` | CAN protocol interface and discovered-signal type. |
 | `custom_components/senquip/can_protocols/registry.py` | Protocol registry/options. |
 | `custom_components/senquip/can_protocols/j1939/*` | J1939 database, decoder, overlay parsing, protocol adapter. |
+| `custom_components/senquip/can_protocols/j1939/undecoded.py` | Pure `undecoded_report(frames, last_seen, decoder)` over recorded frames: unknown standard vs proprietary (A/B) PGNs, and uncovered bits of defined PGNs that are 0 (J1939 sends unused bits as 1). Network PGNs (`NETWORK_PGNS`, also used for raw frame names), DM1 and DM53 are skipped. Exposed as the optional protocol method `describe_undecoded` (raw protocols return None) and `SenquipDataCoordinator.describe_undecoded_can(port)`; shown in diagnostics under `can_frame_history.<port>.undecoded`. |
 | `custom_components/senquip/can_protocols/raw.py` | Raw protocol adapter used by NMEA2000/ISO11783/CANopen. |
 | `custom_components/senquip/can_profiles/loader.py` | Generic CAN profile loading and schema validation. |
 | `custom_components/senquip/can_profiles/*.json` | Profile files (for example `man_d2862.json`). |

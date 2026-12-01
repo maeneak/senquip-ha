@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -17,6 +18,8 @@ from .const import (
     DIAGNOSTICS_MAX_FRAMES,
     DOMAIN,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_get_config_entry_diagnostics(
@@ -72,9 +75,22 @@ async def async_get_config_entry_diagnostics(
 
 
 def _can_frame_history(coordinator: Any) -> dict[str, Any]:
-    """Recorded CAN frames per port: how many, and when any was last seen."""
+    """Recorded CAN frames per port: how many, when last seen, and what of
+    them the decoder does not interpret (``undecoded``)."""
     catalogue = getattr(coordinator, "can_catalogue", None)
     if not isinstance(catalogue, CANFrameCatalogue):
         return {}
-    return catalogue.summary()
+    history = catalogue.summary()
+    describe = getattr(coordinator, "describe_undecoded_can", None)
+    if not callable(describe):
+        return history
+    for port_id, port in history.items():
+        try:
+            report = describe(port_id)
+        except Exception:  # noqa: BLE001 - diagnostics must still download
+            _LOGGER.exception("Could not analyse recorded frames on %s", port_id)
+            continue
+        if report is not None:
+            port["undecoded"] = report
+    return history
 

@@ -142,6 +142,16 @@ From 0.10.0 the integration keeps the latest frame of each CAN ID it receives on
 - The history is saved to `.storage` (`senquip.can_catalogue.<device_id>`) when a new CAN ID appears, a frame first carries data, or a frame has not been marked seen for an hour, at most every 10 minutes, and when Home Assistant stops or the entry reloads. It is deleted with the integration entry
 - The first setup cannot use recorded frames, since nothing is recorded until the integration is running
 
+### Finding undecoded data
+
+For a J1939 port, the diagnostics download (`can_frame_history.<port>.undecoded`) lists recorded data the decoder does not interpret, to show what is worth adding to the J1939 database or a profile. It uses the port's protocol and profiles; for a port that is not set up, its remembered protocol and profiles (J1939 when it has none).
+
+- `unknown_standard_pgns`: standard PGNs the engine sends that have no definition. Look them up in the SAE J1939 Digital Annex and add them to `can_protocols/j1939/database.py`. Each lists its sources, a sample per source, and `data_bytes`: the bytes that are not `FF` (not available) in any sample
+- `unknown_proprietary_pgns`: Proprietary A (`0xEF00`) and Proprietary B (`0xFF00`-`0xFFFF`) PGNs. Their layout is only in the engine maker's interface document; add them with a profile
+- `undecoded_bits_in_known_pgns`: bits of a defined PGN that no SPN definition covers but that carry data. J1939 sends unused bits as 1, so a 0 there is a parameter the database is missing. Each field gives its position (for example `byte 1 bits 5-8`) and raw value per source
+
+Network frames (TP.CM, TP.DT, Request, Address Claim, ACK), DM1 and DM53 are left out. Only one sample per CAN ID is recorded, so a field that happens to be all 1s at that moment is not found, and the report cannot say what a field means; that still needs the Digital Annex or the maker's document.
+
 Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deselected its signals, leaving all of its entities unavailable. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
 
 ## Important Breaking Change

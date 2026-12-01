@@ -107,6 +107,13 @@ class RawCANProtocol:
 
         return values, diagnostics, has_valid_data
 
+    def describe_undecoded(
+        self, frames: list[dict[str, Any]], last_seen: dict[int, Any], decoder: Any
+    ) -> dict[str, Any] | None:
+        """Raw protocols decode nothing, so there is nothing to single out."""
+        del frames, last_seen, decoder
+        return None
+
     def reset_runtime_state(self, decoder: Any) -> None:
         """Raw protocols keep no state between payloads."""
 

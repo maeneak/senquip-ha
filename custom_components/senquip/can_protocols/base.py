@@ -62,6 +62,14 @@ class CANProtocol(Protocol):
     def is_signal_decodable(self, signal_key: str, decoder: Any) -> bool:
         """Return whether this decoder can produce values for a signal key."""
 
+    def describe_undecoded(
+        self, frames: list[dict[str, Any]], last_seen: dict[int, Any], decoder: Any
+    ) -> dict[str, Any] | None:
+        """Describe recorded data the decoder does not interpret (diagnostics).
+
+        Returns None when the protocol has nothing to report.
+        """
+
     def reset_runtime_state(self, decoder: Any) -> None:
         """Forget state carried between payloads (device offline / port unavailable)."""
 

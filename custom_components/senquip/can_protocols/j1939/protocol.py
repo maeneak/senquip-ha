@@ -18,6 +18,7 @@ from .decoder import (
     dm1_lamp_state,
 )
 from .overlay import merge_j1939_databases
+from .undecoded import NETWORK_PGNS, undecoded_report
 
 
 _DM1_META: dict[str, SensorMeta] = {
@@ -96,13 +97,7 @@ _DM53_META: dict[str, SensorMeta] = {
 
 # J1939-21 network management / transport frames: not data, named so they are
 # recognisable among the unrecognised frames offered as raw data
-_NETWORK_PGN_NAMES: dict[int, str] = {
-    59392: "Acknowledgement (ACK)",
-    59904: "Request",
-    60160: "Transport Protocol Data (TP.DT)",
-    60416: "Transport Protocol Connection (TP.CM)",
-    60928: "Address Claim",
-}
+_NETWORK_PGN_NAMES = NETWORK_PGNS
 
 # When sources disagree, the port-level lamp shows the most severe state
 _LAMP_SEVERITY: dict[str, int] = {"Active": 3, "Unknown": 2, "Off": 1, "Not Available": 0}
@@ -582,6 +577,15 @@ class J1939CANProtocol:
                     values[key] = value
 
         return values, diagnostics, has_valid_data
+
+    def describe_undecoded(
+        self,
+        frames: list[dict[str, Any]],
+        last_seen: dict[int, Any],
+        decoder: J1939Decoder,
+    ) -> dict[str, Any]:
+        """Unknown PGNs and undecoded bits in known PGNs, from recorded frames."""
+        return undecoded_report(frames, last_seen, decoder)
 
     def reset_runtime_state(self, decoder: J1939Decoder) -> None:
         """Forget tracked DM1 / DM53 sources (device offline / port unavailable)."""
