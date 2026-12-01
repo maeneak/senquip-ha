@@ -490,3 +490,100 @@ def test_initial_flow_notes_silent_can_ports():
     flow._port_configs = build_default_port_configs({"can1": True, "can2": True})
     form = asyncio.run(flow.async_step_select_signals())
     assert form["description_placeholders"]["can_note"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups
+# ---------------------------------------------------------------------------
+
+
+def test_steady_changes_do_not_postpone_the_save():
+    """HA restarts a delayed save's timer per call: schedule only once."""
+    coordinator = _coordinator()
+    for can_id in range(5):
+        coordinator._handle_message(_message({"deviceid": "HE8EV12LF", "can1": [{"id": can_id, "data": "01"}]}))
+    assert coordinator._catalogue_store.save_calls == 1
+    coordinator._catalogue_store.flush()  # the write lets the next change schedule again
+    coordinator._handle_message(_message({"deviceid": "HE8EV12LF", "can1": [{"id": 99, "data": "01"}]}))
+    assert coordinator._catalogue_store.save_calls == 2
+    asyncio.run(coordinator.async_save_can_catalogue())
+    coordinator._handle_message(_message({"deviceid": "HE8EV12LF", "can1": [{"id": 100, "data": "01"}]}))
+    assert coordinator._catalogue_store.save_calls == 3
+
+
+def test_pruned_while_running():
+    coordinator = _coordinator()
+    now = datetime.now(timezone.utc)
+    coordinator.can_catalogue.record("can2", [EEC1], now - MAX_FRAME_AGE - timedelta(days=1))
+    coordinator._catalogue_pruned_at = now - timedelta(hours=2)
+    coordinator._handle_message(_message({"deviceid": "HE8EV12LF", "vin": 28.2}))
+    assert coordinator.can_catalogue.ports() == []
+
+
+class TestPayloadTime:
+    def test_replayed_payload_keeps_its_own_time(self):
+        coordinator = _coordinator()
+        sent = datetime.now(timezone.utc) - timedelta(days=5)
+        coordinator._handle_message(_message({**PAYLOAD_CAN2_ON, "ts": sent.timestamp()}))
+        seen = coordinator.can_catalogue.last_seen("can2")[EEC1["id"]]
+        assert abs(seen - sent) < timedelta(seconds=1)
+
+    def test_replay_never_moves_last_seen_back_or_overwrites(self):
+        catalogue = CANFrameCatalogue()
+        catalogue.record("can2", [EEC1], T0)
+        old = {"id": EEC1["id"], "data": "F07D7D002FFFFFFF"}
+        assert catalogue.record("can2", [old], T0 - timedelta(days=2)) is False
+        assert catalogue.frames_for("can2") == [EEC1]
+        assert catalogue.last_seen("can2")[EEC1["id"]] == T0
+
+    @pytest.mark.parametrize("ts", [0, 1e12, "1770605573.1", True, float("nan"), None])
+    def test_implausible_ts_uses_now(self, ts):
+        from custom_components.senquip.can_catalogue import payload_time
+
+        assert payload_time({"ts": ts}, T0) == T0
+
+    def test_slightly_ahead_clock_is_now(self):
+        from custom_components.senquip.can_catalogue import payload_time
+
+        ahead = T0 + timedelta(minutes=2)
+        assert payload_time({"ts": ahead.timestamp()}, T0) == T0
+
+
+def test_live_not_available_shows_recorded_value_as_last_seen():
+    """Two sources: live SA 0x00 reports N/A, a recorded SA 0x01 had rpm."""
+    flow = _flow()
+    recorded = {"id": 0x0CF00401, "data": EEC1["data"]}
+    _with_history(flow, _catalogue({"can2": [recorded]}, THREE_DAYS_AGO))
+    live = {**PAYLOAD_CAN2_OFF, "can2": [{"id": 0x0CF00400, "data": ALL_FF}]}
+    form = _submit_ports(flow, _ports_form(flow, live))
+    _, labels = _schema_defaults_and_options(form)
+    assert labels["can.can2.j1939.spn190"].endswith("rpm, last seen 3 days ago)")
+
+
+def test_dm1_placeholders_not_marked_or_counted():
+    flow = _flow()
+    _with_history(flow, _catalogue({"can2": [EEC1]}, THREE_DAYS_AGO))
+    form = _submit_ports(flow, _ports_form(flow, PAYLOAD_CAN2_OFF))
+    _, labels = _schema_defaults_and_options(form)
+    assert "last seen" not in labels["can.can2.j1939.dm1.red_stop"]
+    marked = sum("last seen" in label for label in labels.values())
+    assert form["description_placeholders"]["recorded_note"].startswith(f"{marked} signals are")
+    assert all(key.startswith("can.can2.j1939.spn") for key, label in labels.items() if "last seen" in label)
+
+
+def test_empty_selection_does_not_tick_recorded_signals():
+    flow = _flow(selected=[])
+    _with_history(flow, _catalogue({"can2": [EEC1, ET1]}, THREE_DAYS_AGO))
+    form = _submit_ports(flow, _ports_form(flow, PAYLOAD_CAN2_OFF))
+    defaults, _ = _schema_defaults_and_options(form)
+    assert "can.can1.j1939.spn190" in defaults  # live signals still default on
+    assert not any(key.startswith("can.can2.") for key in defaults)
+
+
+def test_forget_keeps_history_port_off_even_if_enabled():
+    flow = TestPortKnownOnlyFromHistory()._inactive_can2_flow()
+    signals = _submit_ports(
+        flow, _ports_form(flow, PAYLOAD_CAN2_OFF), enable_can2=True, **{FORGET_HISTORY_FIELD: True}
+    )
+    saved = _save_defaults(flow, signals)
+    assert deserialize_port_configs(saved["port_configs"])["can2"].active is False

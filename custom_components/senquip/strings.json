@@ -97,7 +97,7 @@
                     "keep_can2": "CAN 2 sent no data during discovery. Turn off to stop using the port; its entities become unavailable and can be deleted.",
                     "enable_can1": "CAN 1 is not set up, but frames were recorded on it while it was reporting. Turn on to use it; its signals are listed from those frames.",
                     "enable_can2": "CAN 2 is not set up, but frames were recorded on it while it was reporting. Turn on to use it; its signals are listed from those frames.",
-                    "forget_can_history": "Clear the CAN frames recorded while the engines were running, for example after replacing an ECU, and list only live data. Cleared when you save."
+                    "forget_can_history": "Clear the CAN frames recorded while the engines were running, for example after replacing an ECU, and list only live data. Ports known only from recorded frames stay off. Cleared when you save."
                 }
             },
             "select_signals": {

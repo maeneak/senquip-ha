@@ -19,8 +19,10 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .can_catalogue import (
     CAN_CATALOGUE_SAVE_DELAY,
     CAN_CATALOGUE_STORE_VERSION,
+    PRUNE_INTERVAL,
     CANFrameCatalogue,
     can_catalogue_store_key,
+    payload_time,
 )
 from .can_profiles.loader import CANProfile, discover_profiles
 from .can_protocols.registry import get_can_protocol
@@ -111,6 +113,8 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             can_catalogue_store_key(self._device_id),
             atomic_writes=True,
         )
+        self._catalogue_save_pending = False
+        self._catalogue_pruned_at: datetime | None = None
 
     async def async_load_can_catalogue(self) -> None:
         """Load recorded CAN frames. A failure starts an empty catalogue."""
@@ -120,11 +124,18 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.exception("Could not load CAN frame history for %s", self._device_id)
             stored = None
         self.can_catalogue = CANFrameCatalogue.from_dict(stored)
-        if self.can_catalogue.prune(datetime.now(timezone.utc)):
+        self.prune_can_catalogue()
+
+    def prune_can_catalogue(self, now: datetime | None = None) -> None:
+        """Drop frames past their age limit, saving later if any were."""
+        now = now or datetime.now(timezone.utc)
+        self._catalogue_pruned_at = now
+        if self.can_catalogue.prune(now):
             self._schedule_catalogue_save()
 
     async def async_save_can_catalogue(self) -> None:
         """Write recorded CAN frames now, replacing any pending delayed save."""
+        self._catalogue_save_pending = False
         await self._catalogue_store.async_save(self.can_catalogue.as_dict())
 
     async def async_clear_can_catalogue(self) -> None:
@@ -133,21 +144,32 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_save_can_catalogue()
 
     def _schedule_catalogue_save(self) -> None:
-        self._catalogue_store.async_delay_save(
-            lambda: self.can_catalogue.as_dict(), CAN_CATALOGUE_SAVE_DELAY
-        )
+        # HA restarts a delayed save's timer on every call, so a steady stream
+        # of changes would postpone the write indefinitely. Schedule once and
+        # let the write (which calls _catalogue_data) allow the next one.
+        if self._catalogue_save_pending:
+            return
+        self._catalogue_save_pending = True
+        self._catalogue_store.async_delay_save(self._catalogue_data, CAN_CATALOGUE_SAVE_DELAY)
+
+    def _catalogue_data(self) -> dict[str, Any]:
+        self._catalogue_save_pending = False
+        return self.can_catalogue.as_dict()
 
     def _record_can_frames(self, payload: dict[str, Any]) -> None:
         """Add a payload's CAN frames to the catalogue. Never raises."""
         try:
             now = datetime.now(timezone.utc)
+            seen_at = payload_time(payload, now)
             changed = False
             for port_id in CAN_PORTS:
                 frames = payload.get(port_id)
-                if isinstance(frames, list) and self.can_catalogue.record(port_id, frames, now):
+                if isinstance(frames, list) and self.can_catalogue.record(port_id, frames, seen_at):
                     changed = True
             if changed:
                 self._schedule_catalogue_save()
+            if self._catalogue_pruned_at is None or now - self._catalogue_pruned_at >= PRUNE_INTERVAL:
+                self.prune_can_catalogue(now)
         except Exception:  # noqa: BLE001 - recording must not stop sensor updates
             _LOGGER.exception("Could not record CAN frames for %s", self._device_id)
 

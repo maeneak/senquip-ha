@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from .can_protocols.base import is_all_ff_sample
@@ -35,6 +35,9 @@ CAN_CATALOGUE_FORMAT = 1
 MAX_FRAMES_PER_PORT = 256
 MAX_FRAME_AGE = timedelta(days=90)
 LAST_SEEN_RESOLUTION = timedelta(hours=1)
+PRUNE_INTERVAL = timedelta(hours=1)
+# A payload timestamp this far ahead of HA's clock is still taken as "now"
+MAX_CLOCK_AHEAD = timedelta(minutes=5)
 # Hex digits: a 64-byte CAN FD frame. Longer data is not a CAN frame.
 MAX_DATA_LENGTH = 128
 
@@ -42,6 +45,26 @@ MAX_DATA_LENGTH = 128
 def can_catalogue_store_key(device_id: str) -> str:
     """Return the .storage key holding a device's CAN frame catalogue."""
     return f"senquip.can_catalogue.{device_id}"
+
+
+def payload_time(payload: dict[str, Any], now: datetime) -> datetime:
+    """When a payload's frames were seen: its ``ts`` if plausible, else ``now``.
+
+    A retained MQTT message re-delivered on resubscribe, or a backlog sent
+    after a connectivity gap, carries its original ``ts``, so old frames are
+    not recorded as just seen. A ``ts`` outside the history window (device
+    clock not set) or well in the future is ignored.
+    """
+    ts = payload.get("ts")
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+        return now
+    try:
+        when = datetime.fromtimestamp(ts, timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return now
+    if now - MAX_FRAME_AGE <= when <= now + MAX_CLOCK_AHEAD:
+        return min(when, now)
+    return now
 
 
 @dataclass
@@ -93,6 +116,8 @@ class CANFrameCatalogue:
                 port[can_id] = CatalogueFrame(data=data, first_seen=now, last_seen=now)
                 changed = True
                 continue
+            if now < entry.last_seen:
+                continue  # replayed frame, older than what is recorded
             if not is_all_ff_sample(data):
                 if is_all_ff_sample(entry.data):
                     changed = True

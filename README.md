@@ -137,7 +137,8 @@ From 0.10.0 the integration keeps the latest frame of each CAN ID it receives on
 - A port that is not set up but has recorded frames is offered in `Configure Ports` with an `Enable CAN n` switch. It is off by default: recorded frames never switch a port on by themselves
 - Signals found in recorded frames are not ticked unless you had selected them, so saving `Configure` without changes keeps the same signals and ports
 - A frame that only reports *not available* (all `FF`) never replaces one with data, so an idle ECU does not overwrite useful samples
-- Up to 256 CAN IDs are kept per port; a frame not seen for 90 days is dropped. `Forget recorded CAN frames` in `Configure Ports` clears them (for example after replacing an ECU) when you save
+- Frames are timed by the payload's `ts` when it is plausible, so a retained or delayed MQTT message does not make old frames look recent
+- Up to 256 CAN IDs are kept per port; a frame not seen for 90 days is dropped. `Forget recorded CAN frames` in `Configure Ports` clears them (for example after replacing an ECU) when you save; a port known only from recorded frames then stays off
 - The history is saved to `.storage` (`senquip.can_catalogue.<device_id>`) when a new CAN ID appears, a frame first carries data, or a frame has not been marked seen for an hour, at most every 10 minutes, and when Home Assistant stops or the entry reloads. It is deleted with the integration entry
 - The first setup cannot use recorded frames, since nothing is recorded until the integration is running
 
