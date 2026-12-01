@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,12 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from .can_catalogue import (
+    CAN_CATALOGUE_SAVE_DELAY,
+    CAN_CATALOGUE_STORE_VERSION,
+    CANFrameCatalogue,
+    can_catalogue_store_key,
+)
 from .can_profiles.loader import CANProfile, discover_profiles
 from .can_protocols.registry import get_can_protocol
 from .const import (
@@ -94,6 +101,55 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._offline_timer: Any = None
         self.diagnostics: dict[str, Any] = {}
         self._dm1_reports: dict[str, list[dict[str, Any]]] = {}
+
+        # Raw CAN frames seen on every port (active or not), so the options
+        # flow can offer CAN signals while the engines are off
+        self.can_catalogue = CANFrameCatalogue()
+        self._catalogue_store: Store = Store(
+            hass,
+            CAN_CATALOGUE_STORE_VERSION,
+            can_catalogue_store_key(self._device_id),
+            atomic_writes=True,
+        )
+
+    async def async_load_can_catalogue(self) -> None:
+        """Load recorded CAN frames. A failure starts an empty catalogue."""
+        try:
+            stored = await self._catalogue_store.async_load()
+        except Exception:  # noqa: BLE001 - never block setup on the history
+            _LOGGER.exception("Could not load CAN frame history for %s", self._device_id)
+            stored = None
+        self.can_catalogue = CANFrameCatalogue.from_dict(stored)
+        if self.can_catalogue.prune(datetime.now(timezone.utc)):
+            self._schedule_catalogue_save()
+
+    async def async_save_can_catalogue(self) -> None:
+        """Write recorded CAN frames now, replacing any pending delayed save."""
+        await self._catalogue_store.async_save(self.can_catalogue.as_dict())
+
+    async def async_clear_can_catalogue(self) -> None:
+        """Forget recorded CAN frames and save at once."""
+        self.can_catalogue.clear()
+        await self.async_save_can_catalogue()
+
+    def _schedule_catalogue_save(self) -> None:
+        self._catalogue_store.async_delay_save(
+            lambda: self.can_catalogue.as_dict(), CAN_CATALOGUE_SAVE_DELAY
+        )
+
+    def _record_can_frames(self, payload: dict[str, Any]) -> None:
+        """Add a payload's CAN frames to the catalogue. Never raises."""
+        try:
+            now = datetime.now(timezone.utc)
+            changed = False
+            for port_id in CAN_PORTS:
+                frames = payload.get(port_id)
+                if isinstance(frames, list) and self.can_catalogue.record(port_id, frames, now):
+                    changed = True
+            if changed:
+                self._schedule_catalogue_save()
+        except Exception:  # noqa: BLE001 - recording must not stop sensor updates
+            _LOGGER.exception("Could not record CAN frames for %s", self._device_id)
 
     def get_can_runtime(self, port_id: str) -> tuple[Any, Any] | None:
         """Return protocol/decoder tuple for a CAN port if available."""
@@ -188,6 +244,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass, DEVICE_TIMEOUT, self._mark_device_offline
         )
 
+        self._record_can_frames(payload)
         data = self._parse_payload(payload)
         current_data: dict[str, Any] = {}
         if isinstance(self.data, dict):
@@ -379,6 +436,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         discover_profiles, Path(__file__).parent / CAN_PROFILE_DIR
     )
     coordinator = SenquipDataCoordinator(hass, entry, available_profiles)
+    await coordinator.async_load_can_catalogue()
     await coordinator.async_subscribe()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
@@ -390,6 +448,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a Senquip config entry."""
     coordinator: SenquipDataCoordinator = hass.data[DOMAIN][entry.entry_id]
     await coordinator.async_unsubscribe()
+    # Write now: a delayed save left pending would land after the reloaded
+    # coordinator's saves, or after the store is deleted on removal
+    try:
+        await coordinator.async_save_can_catalogue()
+    except Exception:  # noqa: BLE001 - unloading must not fail on the history
+        _LOGGER.exception("Could not save CAN frame history")
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
@@ -399,10 +463,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete persisted DM1 fault logs when the config entry is removed."""
+    """Delete persisted DM1 fault logs and CAN frame history with the entry."""
     device_id = entry.data.get(CONF_DEVICE_ID)
     if not device_id:
         return
+    await Store(
+        hass, CAN_CATALOGUE_STORE_VERSION, can_catalogue_store_key(device_id), atomic_writes=True
+    ).async_remove()
     for port_id in CAN_PORTS:
         for key in (
             fault_history_store_key(device_id, port_id),
