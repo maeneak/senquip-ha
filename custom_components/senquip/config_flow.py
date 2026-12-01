@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
+from .can_catalogue import CANFrameCatalogue
 from .can_profiles.loader import CANProfile, discover_profiles
 from .can_protocols.base import is_all_ff_sample
 from .can_protocols.registry import get_can_protocol, list_can_protocol_options
@@ -244,6 +246,7 @@ def _merge_detected_ports(
 
 UNRECOGNISED_SECTION = "unrecognised"
 RAW_SIGNALS_FIELD = "raw_signals"
+FORGET_HISTORY_FIELD = "forget_can_history"
 
 
 def _is_unrecognised_key(signal_key: str) -> bool:
@@ -255,15 +258,108 @@ def _is_unrecognised_key(signal_key: str) -> bool:
     return ".j1939.raw." in signal_key
 
 
-def _signal_label(category: str, signal: DiscoveredSignal) -> str:
+def _signal_label(category: str, signal: DiscoveredSignal, seen: str | None = None) -> str:
+    """Option label: name, then the sample and, for recorded frames, when seen."""
     sample = signal.sample_value
+    detail: str | None = None
     if sample is not None and signal.unit:
-        return f"{category}: {signal.name} ({sample} {signal.unit})"
-    if sample is not None:
-        return f"{category}: {signal.name} ({sample})"
-    if category.startswith("CAN"):
-        return f"{category}: {signal.name} (not available)"
-    return f"{category}: {signal.name}"
+        detail = f"{sample} {signal.unit}"
+    elif sample is not None:
+        detail = str(sample)
+    elif category.startswith("CAN"):
+        detail = "not available"
+    parts = [part for part in (detail, seen) if part is not None]
+    if not parts:
+        return f"{category}: {signal.name}"
+    return f"{category}: {signal.name} ({', '.join(parts)})"
+
+
+def _format_last_seen(seen: datetime, now: datetime) -> str:
+    """Describe when a recorded frame was last seen (to the hour at best)."""
+    age = now - seen
+    if age < timedelta(hours=1):
+        return "seen in the last hour"
+    if age < timedelta(hours=48):
+        return f"last seen {int(age.total_seconds() // 3600)} h ago"
+    return f"last seen {age.days} days ago"
+
+
+def _with_cached_frames(
+    payload: dict[str, Any], cached_frames: dict[str, list[dict[str, Any]]]
+) -> dict[str, Any]:
+    """Add recorded frames to a live payload, for CAN IDs it does not carry.
+
+    Live frames stay first, so where several frames give the same signal the
+    live value is the one shown.
+    """
+    merged = dict(payload)
+    for port_id, frames in cached_frames.items():
+        live = payload.get(port_id)
+        live_frames = live if isinstance(live, list) else []
+        live_ids = {frame.get("id") for frame in live_frames if isinstance(frame, dict)}
+        extra = [frame for frame in frames if frame["id"] not in live_ids]
+        if extra:
+            merged[port_id] = [*live_frames, *extra]
+    return merged
+
+
+def _recorded_signal_times(
+    live_payload: dict[str, Any],
+    cached_frames: dict[str, list[dict[str, Any]]],
+    cached_last_seen: dict[str, dict[int, datetime]],
+    port_configs: dict[str, PortConfig],
+    available_profiles: dict[str, CANProfile],
+) -> dict[str, datetime]:
+    """Signals whose shown sample comes from recorded frames, with when seen.
+
+    A signal the live sample gives with a value is not included. One the live
+    sample only reports as not available is included when a recorded frame
+    has a value, since discovery then shows the recorded value. Signals a
+    protocol lists without any frame (the J1939 DM1 placeholders) are not.
+    """
+    times: dict[str, datetime] = {}
+    for port_id, frames in cached_frames.items():
+        config = port_configs.get(port_id)
+        if config is None or not config.active:
+            continue
+        built = _build_decoder_for_port(config, available_profiles)
+        if built is None:
+            continue
+        protocol, decoder, _ = built
+        placeholders = {signal.key for signal in protocol.discover_signals([], port_id, decoder)}
+        live = live_payload.get(port_id)
+        live_samples = (
+            {
+                signal.key: signal.sample_value
+                for signal in protocol.discover_signals(live, port_id, decoder)
+            }
+            if isinstance(live, list)
+            else {}
+        )
+        port_seen = cached_last_seen.get(port_id, {})
+        for frame in frames:
+            seen = port_seen.get(frame["id"])
+            if seen is None:
+                continue
+            for signal in protocol.discover_signals([frame], port_id, decoder):
+                if signal.key in placeholders:
+                    continue
+                if signal.key in live_samples and (
+                    _has_sample(live_samples[signal.key]) or not _has_sample(signal.sample_value)
+                ):
+                    continue
+                if signal.key not in times or seen > times[signal.key]:
+                    times[signal.key] = seen
+    return times
+
+
+def _signal_keys(discovered: dict[str, list[DiscoveredSignal]]) -> set[str]:
+    return {signal.key for signals in discovered.values() for signal in signals}
+
+
+def _has_sample(sample: Any) -> bool:
+    """Whether a discovered sample carries a value (not N/A or all 0xFF)."""
+    return sample is not None and not is_all_ff_sample(sample)
 
 
 @dataclass(frozen=True)
@@ -282,13 +378,16 @@ def _signal_choices(
     is_default: Any,
     keep_keys: set[str],
     retained: list[SelectOptionDict] | None = None,
+    seen: dict[str, str] | None = None,
 ) -> _SignalChoices:
     """Build Select Signals options from discovered signals.
 
     Unrecognised J1939 frames go to their own section. Those whose sample is
     all 0xFF carry no data and are hidden, unless already selected (``keep_keys``).
     ``retained`` options (selected before, absent from the sample) are added ticked.
+    ``seen`` gives, for signals found only in recorded frames, when they were seen.
     """
+    seen = seen or {}
     hidden_empty = 0
     entries: list[tuple[SelectOptionDict, bool]] = []
     for category, signals in discovered.items():
@@ -302,7 +401,10 @@ def _signal_choices(
                 continue
             entries.append(
                 (
-                    SelectOptionDict(value=signal.key, label=_signal_label(category, signal)),
+                    SelectOptionDict(
+                        value=signal.key,
+                        label=_signal_label(category, signal, seen.get(signal.key)),
+                    ),
                     bool(is_default(signal)),
                 )
             )
@@ -636,6 +738,19 @@ class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             lambda signal: signal.default_selected,
             set(),
         )
+        silent = [
+            PORT_DISPLAY_NAMES.get(port_id, port_id)
+            for port_id in CAN_PORTS
+            if not self._port_configs.get(port_id, PortConfig("", False)).active
+        ]
+        can_note = ""
+        if silent:
+            names = " and ".join(f"**{name}**" for name in silent)
+            can_note = (
+                f"No data from {names} now. If an engine is connected, add its signals "
+                "later from **Configure**: the integration records CAN frames whenever "
+                "the engine runs, so this works with the engine off."
+            )
         return self.async_show_form(
             step_id="select_signals",
             data_schema=_signal_schema(choices),
@@ -643,6 +758,7 @@ class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 "signal_count": str(len(choices.options) + len(choices.raw_options)),
                 "device_id": self._device_id,
                 "unrecognised_note": _unrecognised_note(choices),
+                "can_note": can_note,
             },
         )
 
@@ -708,6 +824,60 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         self._port_configs = deserialize_port_configs(config_entry.data.get(CONF_PORT_CONFIGS))
         self._silent_ports: list[str] = []
         self._discovery_task: asyncio.Task | None = None
+        # Live sample, and CAN frames the coordinator recorded earlier
+        self._live_payload: dict[str, Any] | None = None
+        self._cached_frames: dict[str, list[dict[str, Any]]] = {}
+        self._cached_last_seen: dict[str, dict[int, datetime]] = {}
+        # Inactive CAN ports with recorded frames, offered to switch on
+        self._history_ports: list[str] = []
+        self._forget_history = False
+        self._recorded_times: dict[str, datetime] = {}
+        # Discovered signals absent from the live sample (recorded frames only)
+        self._recorded_only: set[str] = set()
+
+    def _coordinator(self) -> Any:
+        """The entry's running coordinator, if it is loaded."""
+        data = getattr(self.hass, "data", None)
+        if not isinstance(data, dict):
+            return None
+        return data.get(DOMAIN, {}).get(self._config_entry.entry_id)
+
+    def _load_cached_frames(self) -> None:
+        """Snapshot the coordinator's recorded CAN frames for this flow."""
+        coordinator = self._coordinator()
+        prune = getattr(coordinator, "prune_can_catalogue", None)
+        if callable(prune):
+            prune()
+        catalogue = getattr(coordinator, "can_catalogue", None)
+        self._cached_frames = {}
+        self._cached_last_seen = {}
+        if not isinstance(catalogue, CANFrameCatalogue):
+            return
+        for port_id in catalogue.ports():
+            if port_id in CAN_PORTS:
+                self._cached_frames[port_id] = catalogue.frames_for(port_id)
+                self._cached_last_seen[port_id] = catalogue.last_seen(port_id)
+
+    def _history_note(self) -> str:
+        """Describe CAN ports whose signals come from recorded frames."""
+        parts: list[str] = []
+        silent_recorded = [port_id for port_id in self._silent_ports if port_id in self._cached_frames]
+        if silent_recorded:
+            names = " and ".join(
+                f"**{PORT_DISPLAY_NAMES.get(port_id, port_id)}**" for port_id in silent_recorded
+            )
+            parts.append(
+                f"Signals on {names} are listed from CAN frames recorded while the "
+                "port was reporting."
+            )
+        for port_id in self._history_ports:
+            name = PORT_DISPLAY_NAMES.get(port_id, port_id)
+            parts.append(
+                f"**{name}** is not set up, but CAN frames were recorded on it while it "
+                f"was reporting. Turn on *Enable {name}* to use it and choose its signals "
+                "from those frames."
+            )
+        return " ".join(parts)
 
     def _silent_ports_note(self) -> str:
         """Describe active CAN ports that sent no data during discovery."""
@@ -770,6 +940,7 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
             port_id
             for port_id in CAN_PORTS
             if self._port_configs.get(port_id, PortConfig("", False)).active
+            or port_id in self._history_ports
         ]
 
         if not active_can_ports:
@@ -781,6 +952,7 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
             )
 
         if user_input is not None:
+            self._forget_history = bool(user_input.get(FORGET_HISTORY_FIELD, False))
             for port in active_can_ports:
                 protocol = str(user_input.get(f"protocol_{port}", CAN_PROTOCOL_J1939))
                 raw_profiles = user_input.get(f"profiles_{port}", [])
@@ -791,10 +963,17 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
                     if profile.base_protocol == protocol
                 }
                 # Only a silent port offers the keep toggle; turning it off
-                # switches the port off but remembers its protocol and profiles
-                keep = port not in self._silent_ports or bool(
-                    user_input.get(f"keep_{port}", True)
-                )
+                # switches the port off but remembers its protocol and profiles.
+                # A port known only from recorded frames stays off unless
+                # enabled, and when they are being forgotten (nothing to list).
+                if port in self._history_ports:
+                    keep = not self._forget_history and bool(
+                        user_input.get(f"enable_{port}", False)
+                    )
+                else:
+                    keep = port not in self._silent_ports or bool(
+                        user_input.get(f"keep_{port}", True)
+                    )
                 self._port_configs[port] = PortConfig(
                     family="can",
                     active=keep,
@@ -802,11 +981,29 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
                     profiles=tuple(profile for profile in selected_profiles if profile in allowed_profiles),
                 )
 
+            if self._live_payload is not None:
+                cached = {} if self._forget_history else self._cached_frames
+                self._device_payload = _with_cached_frames(self._live_payload, cached)
+                self._recorded_times = _recorded_signal_times(
+                    self._live_payload,
+                    cached,
+                    self._cached_last_seen,
+                    self._port_configs,
+                    self._available_profiles,
+                )
             if self._device_payload is not None:
                 self._discovered_signals, _ = _classify_payload(
                     self._device_payload,
                     self._port_configs,
                     self._available_profiles,
+                )
+            self._recorded_only = set()
+            if self._live_payload is not None and self._device_payload is not self._live_payload:
+                live_signals, _ = _classify_payload(
+                    self._live_payload, self._port_configs, self._available_profiles
+                )
+                self._recorded_only = _signal_keys(self._discovered_signals) - _signal_keys(
+                    live_signals
                 )
             return await self.async_step_select_signals()
 
@@ -833,6 +1030,8 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
             config = self._port_configs[port]
             if port in self._silent_ports:
                 schema_dict[vol.Required(f"keep_{port}", default=True)] = bool
+            if port in self._history_ports:
+                schema_dict[vol.Required(f"enable_{port}", default=False)] = bool
             protocol_id = config.protocol or CAN_PROTOCOL_J1939
             schema_dict[vol.Required(f"protocol_{port}", default=protocol_id)] = SelectSelector(
                 SelectSelectorConfig(
@@ -854,10 +1053,16 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
                 )
             )
 
+        if self._cached_frames:
+            schema_dict[vol.Required(FORGET_HISTORY_FIELD, default=False)] = bool
+
         return self.async_show_form(
             step_id="configure_ports",
             data_schema=vol.Schema(schema_dict),
-            description_placeholders={"silent_ports": self._silent_ports_note()},
+            description_placeholders={
+                "silent_ports": self._silent_ports_note(),
+                "history_note": self._history_note(),
+            },
         )
 
     async def async_step_select_signals(
@@ -866,6 +1071,13 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         previous_selected = normalize_selected_signals(self._config_entry.data)
 
         if user_input is not None:
+            if self._forget_history:
+                coordinator = self._coordinator()
+                if coordinator is not None:
+                    try:
+                        await coordinator.async_clear_can_catalogue()
+                    except Exception:  # noqa: BLE001 - still save the options
+                        _LOGGER.exception("Could not clear recorded CAN frames")
             new_data = {
                 **self._config_entry.data,
                 CONF_SELECTED_SIGNALS: _selected_from_input(user_input),
@@ -893,13 +1105,31 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
             self._port_configs,
             self._available_profiles,
         )
+        now = datetime.now(timezone.utc)
+        seen = {key: _format_last_seen(when, now) for key, when in self._recorded_times.items()}
         choices = _signal_choices(
             self._discovered_signals,
+            # Signals only recorded frames give are never ticked unless selected before
             lambda signal: signal.key in current_selected
-            or (not current_selected and signal.default_selected),
+            or (
+                not current_selected
+                and signal.default_selected
+                and signal.key not in self._recorded_only
+            ),
             current_selected,
             retained,
+            seen,
         )
+        recorded = sum(
+            1 for option in [*choices.options, *choices.raw_options] if option["value"] in seen
+        )
+        recorded_note = ""
+        if recorded:
+            subject = "1 signal is" if recorded == 1 else f"{recorded} signals are"
+            recorded_note = (
+                f"{subject} not in the live sample and listed from CAN frames recorded "
+                "earlier, marked *last seen*. The value shown is from that time."
+            )
         retained_note = ""
         if retained:
             subject = (
@@ -920,6 +1150,7 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
                 "signal_count": str(shown),
                 "device_id": self._device_id,
                 "retained_note": retained_note,
+                "recorded_note": recorded_note,
                 "unrecognised_note": _unrecognised_note(choices),
             },
         )
@@ -963,9 +1194,23 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         if not isinstance(device_payload, dict):
             raise RuntimeError("Unexpected payload format")
 
-        self._device_payload = device_payload
+        self._live_payload = device_payload
+        self._load_cached_frames()
+        # Ports are detected from the live sample only: recorded frames never
+        # switch a port on by themselves
         self._port_configs, self._silent_ports = _merge_detected_ports(
             self._port_configs, device_payload
         )
-        self._discovered_signals, _ = _classify_payload(device_payload, self._port_configs, {})
+        self._history_ports = [
+            port_id
+            for port_id in CAN_PORTS
+            if port_id in self._cached_frames
+            and (config := self._port_configs.get(port_id)) is not None
+            and config.family == "can"
+            and not config.active
+        ]
+        self._device_payload = _with_cached_frames(device_payload, self._cached_frames)
+        self._discovered_signals, _ = _classify_payload(
+            self._device_payload, self._port_configs, {}
+        )
 

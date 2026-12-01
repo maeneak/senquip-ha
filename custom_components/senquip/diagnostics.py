@@ -7,6 +7,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from .can_catalogue import CANFrameCatalogue
 from .const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
@@ -66,5 +67,14 @@ async def async_get_config_entry_diagnostics(
         "current_values": coordinator.data or {},
         "can_bus": can_summary,
         "profile_errors": getattr(coordinator, "_profile_errors", {}),
+        "can_frame_history": _can_frame_history(coordinator),
     }
+
+
+def _can_frame_history(coordinator: Any) -> dict[str, Any]:
+    """Recorded CAN frames per port: how many, and when any was last seen."""
+    catalogue = getattr(coordinator, "can_catalogue", None)
+    if not isinstance(catalogue, CANFrameCatalogue):
+        return {}
+    return catalogue.summary()
 

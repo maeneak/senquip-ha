@@ -40,7 +40,8 @@ The integration subscribes to MQTT telemetry, supports protocol-based CAN decodi
 - Upgrading to 0.9.0: if you had selected PGN 64914, 65252, 65279 or 64721 as a raw `Unknown PGN` signal, it stops updating because those frames are now decoded (64721 as the Service-Only Fault signals). Run `Configure` to drop it and select the decoded signals instead
 - Profile overlays for CAN protocols via `custom_components/senquip/can_profiles/`
 - Options flow to rediscover and reconfigure protocols/signals without removing the integration (see [Changing signals later](#changing-signals-later))
-- Diagnostics output includes `selected_signals`, `port_configs`, and protocol-specific CAN summaries
+- CAN frame history (0.10.0): the integration records the CAN frames it receives, so `Configure` can offer CAN signals while the engines are off (see [Recorded CAN frames](#recorded-can-frames))
+- Diagnostics output includes `selected_signals`, `port_configs`, protocol-specific CAN summaries, and how many CAN frames are recorded per port
 
 ## Fault events
 
@@ -116,7 +117,7 @@ actions:
    - Unrecognised frames that are all `FF` (every field not available) are hidden, unless already selected
    - Home Assistant cannot grey out individual options, hence the separate section
 
-A CAN port only appears in the payload while something on that bus is transmitting. Set the device up with the engine ECUs powered (key on), or a powered-off port is not offered.
+A CAN port only appears in the payload while something on that bus is transmitting. Set the device up with the engine ECUs powered (key on), or a powered-off port is not offered. If they are off, finish the setup without CAN: once an engine has run, `Configure` offers its port and signals from the recorded frames, even with the engine off again (see [Recorded CAN frames](#recorded-can-frames)).
 
 ### Changing signals later
 
@@ -125,7 +126,21 @@ Use `Configure` on the integration entry to rediscover the device, change CAN pr
 - A CAN port that is already set up stays enabled with its protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports and shows a `Keep CAN n enabled` switch for each
 - To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and its signals are switched off; their entities become unavailable and can be deleted from the entity settings. The protocol and profiles are remembered, and the port is picked up again if it reports in a later `Configure`
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
-- A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can only be selected in a later `Configure` with the ECU on
+- A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can be selected from recorded frames (0.10.0), or in a later `Configure` with the ECU on
+
+### Recorded CAN frames
+
+From 0.10.0 the integration keeps the latest frame of each CAN ID it receives on CAN 1 and CAN 2, whether or not the port is set up. `Configure` decodes these recorded frames together with the live sample, so CAN signals can be chosen outside engine running hours:
+
+- Signals that are not in the live sample but are in a recorded frame are listed with the value from that frame and when it was last seen, for example `CAN2: Engine Speed (EEC1) (1486.0 rpm, last seen 3 days ago)`. Where the live sample has the same signal, the live value is shown
+- Frames are recorded raw, so changing a port's protocol or profiles in `Configure Ports` decodes them again with the new settings
+- A port that is not set up but has recorded frames is offered in `Configure Ports` with an `Enable CAN n` switch. It is off by default: recorded frames never switch a port on by themselves
+- Signals found in recorded frames are not ticked unless you had selected them, so saving `Configure` without changes keeps the same signals and ports
+- A frame that only reports *not available* (all `FF`) never replaces one with data, so an idle ECU does not overwrite useful samples
+- Frames are timed by the payload's `ts` when it is plausible, so a retained or delayed MQTT message does not make old frames look recent
+- Up to 256 CAN IDs are kept per port; a frame not seen for 90 days is dropped. `Forget recorded CAN frames` in `Configure Ports` clears them (for example after replacing an ECU) when you save; a port known only from recorded frames then stays off
+- The history is saved to `.storage` (`senquip.can_catalogue.<device_id>`) when a new CAN ID appears, a frame first carries data, or a frame has not been marked seen for an hour, at most every 10 minutes, and when Home Assistant stops or the entry reloads. It is deleted with the integration entry
+- The first setup cannot use recorded frames, since nothing is recorded until the integration is running
 
 Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deselected its signals, leaving all of its entities unavailable. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
 
