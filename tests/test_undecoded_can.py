@@ -55,12 +55,18 @@ def _report(frames, profiles=(), seen=None):
         (65247, "standard"),
         (61444, "standard"),
         (0xEF00, "proprietary_a"),
-        (0x1EF00, "proprietary_a"),
         (0xFF00, "proprietary_b"),
         (65308, "proprietary_b"),
-        (0x1FFFF, "proprietary_b"),
+        (0x1EF00, "data_page_1"),
+        (0x1FFFF, "data_page_1"),
+        (127488, "data_page_1"),  # NMEA 2000 Engine Parameters, Rapid
         (60416, "network"),
         (60928, "network"),
+        (65240, "network"),  # Commanded Address
+        (51456, "network"),  # Request2
+        (51712, "network"),  # Transfer
+        (50944, "network"),  # ETP.DT
+        (51200, "network"),  # ETP.CM
     ],
 )
 def test_pgn_category(pgn, category):
@@ -117,6 +123,7 @@ class TestUnknownPGNs:
             "unknown_standard_pgns": [],
             "unknown_proprietary_pgns": [],
             "undecoded_bits_in_known_pgns": [],
+            "not_j1939": [],
         }
 
 
@@ -216,3 +223,52 @@ def test_diagnostics_attach_report_and_survive_errors():
         describe_undecoded_can=MagicMock(side_effect=RuntimeError("boom")),
     )
     assert _can_frame_history(failing) == {"can1": {"frames": 2, "last_seen": T0.isoformat()}}
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups
+# ---------------------------------------------------------------------------
+
+
+def test_newest_frame_per_source_is_the_sample():
+    """Two CAN IDs, one PGN and source: the newest frame alone is reported."""
+    newest = {"id": 0x18FEDF00, "data": "00112233445566FF"}
+    older = {"id": 0x0CFEDF00, "data": "FFFFFFFFFFFFFF00"}
+    seen = {newest["id"]: T0 + timedelta(hours=2), older["id"]: T0}
+    for frames in ([newest, older], [older, newest]):
+        [item] = _report(frames, seen=seen)["unknown_standard_pgns"]
+        assert item["samples"] == {"0x00": newest["data"]}
+        assert item["data_bytes"] == [1, 2, 3, 4, 5, 6, 7]  # not the older frame's byte 8
+        assert item["last_seen"] == (T0 + timedelta(hours=2)).isoformat()
+
+
+def test_newest_frame_per_source_decides_gaps():
+    older_gap = {"id": 0x08F00400, "data": EEC1_GAPS["data"]}  # EEC1, priority 2
+    seen = {EEC1["id"]: T0 + timedelta(hours=2), older_gap["id"]: T0}
+    # The newest EEC1 from SA 0x00 has no data in its gaps: nothing to report
+    assert _report([older_gap, EEC1], seen=seen)["undecoded_bits_in_known_pgns"] == []
+    seen = {EEC1["id"]: T0, older_gap["id"]: T0 + timedelta(hours=2)}
+    [item] = _report([EEC1, older_gap], seen=seen)["undecoded_bits_in_known_pgns"]
+    assert item["fields"][0]["raw_values"] == {"0x00": 3}
+
+
+def test_non_j1939_traffic_is_kept_apart():
+    nmea = {"id": 0x09F20000, "data": "00E02E7DFFFFFFFF"}  # PGN 127488 (data page 1)
+    canopen = {"id": 0x181, "data": "0102"}  # 11-bit ID
+    report = _report([nmea, canopen, UNKNOWN_STD], seen={canopen["id"]: T0})
+    assert [item["pgn"] for item in report["unknown_standard_pgns"]] == [65247]
+    assert report["unknown_proprietary_pgns"] == []
+    first, second = report["not_j1939"]
+    assert (first["pgn"], first["category"]) == (127488, "data_page_1")
+    assert second == {
+        "can_id_hex": "0x181",
+        "category": "11_bit_id",
+        "sample": "0102",
+        "last_seen": T0.isoformat(),
+    }
+
+
+def test_new_network_pgns_left_out():
+    commanded_address = {"id": 0x18FED8FE, "data": "0102030405060708"}
+    report = _report([commanded_address])
+    assert report["unknown_standard_pgns"] == []

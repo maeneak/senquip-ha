@@ -25,25 +25,40 @@ from typing import Any
 from .database import PGNDefinition
 from .decoder import DM1_PGN, DM53_PGN, J1939Decoder
 
-# J1939-21 network management and transport (not parameter data)
+# J1939-21 / J1939-81 network management and transport (not parameter data)
 NETWORK_PGNS: dict[int, str] = {
+    50944: "Extended Transport Protocol Data (ETP.DT)",
+    51200: "Extended Transport Protocol Connection (ETP.CM)",
+    51456: "Request2",
+    51712: "Transfer",
     59392: "Acknowledgement (ACK)",
     59904: "Request",
     60160: "Transport Protocol Data (TP.DT)",
     60416: "Transport Protocol Connection (TP.CM)",
     60928: "Address Claim",
+    65240: "Commanded Address",
 }
+
+# Highest 11-bit CAN identifier. Senquip reports the ID as a number only, so a
+# 29-bit J1939 ID this small (priority 0, PGN 0) cannot be told apart.
+MAX_11_BIT_ID = 0x7FF
 
 _CATEGORY_ORDER = {"standard": 0, "proprietary_b": 1, "proprietary_a": 2}
 
 
 def pgn_category(pgn: int) -> str:
-    """Classify a PGN: network, proprietary_a, proprietary_b or standard."""
+    """Classify a PGN: network, proprietary_a, proprietary_b, data_page_1 or standard.
+
+    J1939 reserves data page 1 (PGNs 0x10000 and up); NMEA 2000 and ISO 11783
+    use it, so such a PGN is not looked up in the J1939 Digital Annex.
+    """
     if pgn in NETWORK_PGNS:
         return "network"
-    if pgn in (0xEF00, 0x1EF00):
+    if pgn >= 0x10000:
+        return "data_page_1"
+    if pgn == 0xEF00:
         return "proprietary_a"
-    if 0xFF00 <= pgn <= 0xFFFF or 0x1FF00 <= pgn <= 0x1FFFF:
+    if 0xFF00 <= pgn <= 0xFFFF:
         return "proprietary_b"
     return "standard"
 
@@ -97,114 +112,138 @@ def _latest(current: datetime | None, seen: datetime | None) -> datetime | None:
     return seen if current is None or seen > current else current
 
 
+def _is_newer(seen: datetime | None, current: datetime | None) -> bool:
+    """Whether a frame seen at ``seen`` should replace one seen at ``current``."""
+    return current is None or (seen is not None and seen > current)
+
+
+def _source(source: int) -> str:
+    return f"0x{source:02X}"
+
+
+def _iso(when: datetime | None) -> str | None:
+    return when.isoformat() if when else None
+
+
 def undecoded_report(
     frames: list[dict[str, Any]],
     last_seen: dict[int, datetime],
     decoder: J1939Decoder,
 ) -> dict[str, Any]:
-    """Report unknown PGNs and undecoded bits in known PGNs for one port."""
-    unknown: dict[int, dict[str, Any]] = {}
-    gaps: dict[int, dict[str, Any]] = {}
-    covered_cache: dict[int, set[int]] = {}
+    """Report unknown PGNs and undecoded bits in known PGNs for one port.
+
+    Several CAN IDs can carry one PGN from one source (another priority, or a
+    PDU1 frame sent to several destinations). Each source is then represented
+    by its most recently seen frame, and every field is worked out from those
+    frames, so a sample always matches what is reported about it.
+    """
+    # PGN -> source -> (last seen, data) of the newest frame
+    unknown: dict[int, dict[int, tuple[datetime | None, bytes]]] = {}
+    known: dict[int, dict[int, tuple[datetime | None, bytes]]] = {}
+    # 11-bit identifiers: not J1939 at all, keyed by CAN ID
+    short_ids: dict[int, tuple[datetime | None, bytes]] = {}
 
     for frame in frames:
         can_id = frame.get("id")
         hex_data = frame.get("data")
-        if not isinstance(can_id, int) or not isinstance(hex_data, str):
+        if not isinstance(can_id, int) or isinstance(can_id, bool) or not isinstance(hex_data, str):
             continue
         try:
             data = bytes.fromhex(hex_data)
         except ValueError:
             continue
+        seen = last_seen.get(can_id)
+        if can_id <= MAX_11_BIT_ID:
+            if can_id not in short_ids or _is_newer(seen, short_ids[can_id][0]):
+                short_ids[can_id] = (seen, data)
+            continue
         _, pgn, source = decoder.extract_pgn(can_id)
         if pgn in (DM1_PGN, DM53_PGN) or pgn_category(pgn) == "network":
             continue
-        seen = last_seen.get(can_id)
-        pgn_def = decoder.get_pgn_def(pgn)
+        target = unknown if decoder.get_pgn_def(pgn) is None else known
+        by_source = target.setdefault(pgn, {})
+        if source not in by_source or _is_newer(seen, by_source[source][0]):
+            by_source[source] = (seen, data)
 
-        if pgn_def is None:
-            entry = unknown.setdefault(
-                pgn,
-                {"category": pgn_category(pgn), "sources": {}, "data_bytes": set(), "last_seen": None},
-            )
-            entry["sources"][source] = hex_data
-            entry["data_bytes"].update(index + 1 for index, byte in enumerate(data) if byte != 0xFF)
-            entry["last_seen"] = _latest(entry["last_seen"], seen)
-            continue
-
-        if pgn not in covered_cache:
-            covered_cache[pgn] = _covered_bits(pgn_def, decoder)
-        covered = covered_cache[pgn]
-        data_bits = {
-            bit
-            for bit in range(len(data) * 8)
-            if bit not in covered and not (data[bit // 8] >> (bit % 8)) & 1
-        }
-        if not data_bits:
-            continue
-        entry = gaps.setdefault(
-            pgn,
-            {"definition": pgn_def, "sources": {}, "data_bits": set(), "last_seen": None},
-        )
-        entry["sources"][source] = data
-        entry["data_bits"].update(data_bits)
-        entry["last_seen"] = _latest(entry["last_seen"], seen)
-
-    unknown_pgns = [
-        {
+    unknown_pgns: list[dict[str, Any]] = []
+    not_j1939: list[dict[str, Any]] = []
+    for pgn, by_source in unknown.items():
+        category = pgn_category(pgn)
+        latest = None
+        for seen, _ in by_source.values():
+            latest = _latest(latest, seen)
+        item = {
             "pgn": pgn,
             "pgn_hex": f"0x{pgn:04X}",
-            "category": entry["category"],
-            "sources": [f"0x{source:02X}" for source in sorted(entry["sources"])],
-            "samples": {f"0x{source:02X}": data for source, data in sorted(entry["sources"].items())},
-            # 1-indexed bytes that are not 0xFF in any source's frame
-            "data_bytes": sorted(entry["data_bytes"]),
-            "last_seen": entry["last_seen"].isoformat() if entry["last_seen"] else None,
+            "category": category,
+            "sources": [_source(source) for source in sorted(by_source)],
+            "samples": {_source(source): data.hex().upper() for source, (_, data) in sorted(by_source.items())},
+            # 1-indexed bytes that are not 0xFF in any source's sample
+            "data_bytes": sorted(
+                {index + 1 for _, data in by_source.values() for index, byte in enumerate(data) if byte != 0xFF}
+            ),
+            "last_seen": _iso(latest),
         }
-        for pgn, entry in sorted(
-            unknown.items(), key=lambda item: (_CATEGORY_ORDER[item[1]["category"]], item[0])
-        )
-    ]
+        (not_j1939 if category == "data_page_1" else unknown_pgns).append(item)
+    unknown_pgns.sort(key=lambda item: (_CATEGORY_ORDER[item["category"]], item["pgn"]))
+    not_j1939.sort(key=lambda item: item["pgn"])
+    not_j1939.extend(
+        {
+            "can_id_hex": f"0x{can_id:03X}",
+            "category": "11_bit_id",
+            "sample": data.hex().upper(),
+            "last_seen": _iso(seen),
+        }
+        for can_id, (seen, data) in sorted(short_ids.items())
+    )
 
-    undecoded_bits = []
-    for pgn, entry in sorted(gaps.items()):
-        pgn_def: PGNDefinition = entry["definition"]
-        covered = covered_cache[pgn]
-        # Report each whole uncovered run that carries data, with its raw value per source
+    undecoded_bits: list[dict[str, Any]] = []
+    for pgn, by_source in sorted(known.items()):
+        pgn_def: PGNDefinition = decoder.get_pgn_def(pgn)
+        covered = _covered_bits(pgn_def, decoder)
+        # Sources whose sample has a 0 in a bit no SPN covers
+        with_data: dict[int, tuple[datetime | None, bytes]] = {}
+        data_bits: set[int] = set()
+        for source, (seen, data) in by_source.items():
+            bits = {
+                bit
+                for bit in range(len(data) * 8)
+                if bit not in covered and not (data[bit // 8] >> (bit % 8)) & 1
+            }
+            if bits:
+                with_data[source] = (seen, data)
+                data_bits |= bits
+        if not with_data:
+            continue
         uncovered = {
-            bit
-            for data in entry["sources"].values()
-            for bit in range(len(data) * 8)
-            if bit not in covered
+            bit for _, data in with_data.values() for bit in range(len(data) * 8) if bit not in covered
         }
-        fields = []
-        for first, last in _bit_runs(uncovered):
-            if not any(first <= bit <= last for bit in entry["data_bits"]):
-                continue
-            fields.append(
-                {
-                    "bits": describe_bits(first, last),
-                    "bit_length": last - first + 1,
-                    "raw_values": {
-                        f"0x{source:02X}": _run_value(data, first, last)
-                        for source, data in sorted(entry["sources"].items())
-                        if last < len(data) * 8
-                    },
-                }
-            )
+        fields = [
+            {
+                "bits": describe_bits(first, last),
+                "bit_length": last - first + 1,
+                "raw_values": {
+                    _source(source): _run_value(data, first, last)
+                    for source, (_, data) in sorted(with_data.items())
+                    if last < len(data) * 8
+                },
+            }
+            for first, last in _bit_runs(uncovered)
+            if any(first <= bit <= last for bit in data_bits)
+        ]
+        latest = None
+        for seen, _ in with_data.values():
+            latest = _latest(latest, seen)
         undecoded_bits.append(
             {
                 "pgn": pgn,
                 "pgn_hex": f"0x{pgn:04X}",
                 "name": pgn_def.name,
                 "acronym": pgn_def.acronym,
-                "sources": [f"0x{source:02X}" for source in sorted(entry["sources"])],
-                "samples": {
-                    f"0x{source:02X}": data.hex().upper()
-                    for source, data in sorted(entry["sources"].items())
-                },
+                "sources": [_source(source) for source in sorted(with_data)],
+                "samples": {_source(source): data.hex().upper() for source, (_, data) in sorted(with_data.items())},
                 "fields": fields,
-                "last_seen": entry["last_seen"].isoformat() if entry["last_seen"] else None,
+                "last_seen": _iso(latest),
             }
         )
 
@@ -212,4 +251,7 @@ def undecoded_report(
         "unknown_standard_pgns": [item for item in unknown_pgns if item["category"] == "standard"],
         "unknown_proprietary_pgns": [item for item in unknown_pgns if item["category"] != "standard"],
         "undecoded_bits_in_known_pgns": undecoded_bits,
+        # Data page 1 PGNs (NMEA 2000 / ISO 11783) and 11-bit IDs: not J1939,
+        # so the port is probably not a J1939 bus (or carries other traffic)
+        "not_j1939": not_j1939,
     }
