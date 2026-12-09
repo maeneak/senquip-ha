@@ -217,14 +217,16 @@ def _unused_unique_id(registry: Any, domain: str, platform: str, unique_id: str)
     raise AssertionError("unreachable")
 
 
-def apply_unique_id_moves(registry: Any, plan: list[dict[str, str]]) -> int:
-    """Give each planned registry entry its new unique ID; return how many changed.
+def apply_unique_id_moves(registry: Any, plan: list[dict[str, str]]) -> tuple[int, int]:
+    """Give each planned registry entry its new unique ID.
 
-    A step is skipped when its entry was deleted or no longer has the unique
-    ID the step starts from (already moved, moved on by a later migration, or
-    set aside). A rename the registry refuses is logged and the rest still run.
+    Returns ``(changed, pending)``. A step is skipped when its entry was
+    deleted or no longer has the unique ID the step starts from (already
+    moved, moved on by a later migration, or set aside). A rename the
+    registry refuses is logged, counted as pending, and the rest still run.
     """
     changed = 0
+    pending = 0
     for step in plan:
         entry = registry.async_get(step["id"])
         if entry is None or entry.unique_id != step["from"]:
@@ -257,9 +259,10 @@ def apply_unique_id_moves(registry: Any, plan: list[dict[str, str]]) -> int:
                 new_unique_id,
                 err,
             )
+            pending += 1
             continue
         _LOGGER.info(
             "Moved %s from unique ID %s to %s", entry.entity_id, entry.unique_id, new_unique_id
         )
         changed += 1
-    return changed
+    return changed, pending

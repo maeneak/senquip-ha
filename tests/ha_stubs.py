@@ -6,6 +6,7 @@ Only stubs the modules/classes/constants actually imported by the integration co
 from __future__ import annotations
 
 import enum
+import json
 from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -258,8 +259,16 @@ class ExtraStoredData:
 # homeassistant.helpers.storage
 # ---------------------------------------------------------------------------
 
+class ConfigEntryNotReady(Exception):
+    """Stub of homeassistant.exceptions.ConfigEntryNotReady."""
+
+
 class Store:
-    """In-memory stand-in for HA's Store. ``Store.saved`` is shared across instances."""
+    """In-memory stand-in for HA's Store. ``Store.saved`` is shared across instances.
+
+    Like the real one, what is loaded has been through JSON: tuples come back
+    as lists, and data that JSON cannot hold fails the save.
+    """
 
     saved: dict[str, Any] = {}
 
@@ -281,12 +290,12 @@ class Store:
     def flush(self):
         """Run a pending delayed save, as HA's timer would."""
         if self._pending is not None:
-            Store.saved[self.key] = self._pending()
+            Store.saved[self.key] = json.loads(json.dumps(self._pending()))
             self._pending = None
 
     async def async_save(self, data):
         self._pending = None
-        Store.saved[self.key] = data
+        Store.saved[self.key] = json.loads(json.dumps(data))
 
     async def async_remove(self):
         Store.saved.pop(self.key, None)

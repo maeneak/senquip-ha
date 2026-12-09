@@ -38,7 +38,7 @@ from custom_components.senquip.migrations import (
     unique_id_moves_store_key,
     vep1_signal_moves,
 )
-from tests.ha_stubs import ENTITY_REGISTRY, ConfigEntry, Store
+from tests.ha_stubs import ENTITY_REGISTRY, ConfigEntry, ConfigEntryNotReady, Store
 
 J1939 = get_can_protocol("j1939")
 BASE, _ = J1939.build_decoder([])
@@ -667,13 +667,14 @@ def test_setup_deletes_the_plan_of_a_removed_entry():
     assert PLAN_KEY not in Store.saved
 
 
-def test_incomplete_plan_is_not_carried_on_with():
+def test_plan_without_signal_moves_is_not_carried_on_with():
     entry = _entry([GENSET_OLD])
-    _register(genset=GENSET_OLD)
+    # The sensor is on the plan's target, so the plan counts as started and
+    # only the missing signal moves stop the migration carrying on with it
+    _register(genset="elsewhere")
     registry_id = ENTITY_REGISTRY.async_get("sensor.genset").id
     Store.saved[PLAN_KEY] = {
         "entry_id": entry.entry_id,
-        # No signal moves: the selection could not follow the registry
         "moves": [
             {
                 "id": registry_id,
@@ -686,8 +687,11 @@ def test_incomplete_plan_is_not_carried_on_with():
 
     assert _migrate(entry) is True
 
-    assert _unique_ids() == {"sensor.genset": GENSET_BATTERY}
+    # Planned afresh: the selection is renumbered (carrying on without signal
+    # moves would have left it), and the plan nothing came of is gone
     assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY]
+    assert _unique_ids() == {"sensor.genset": "elsewhere"}
+    assert PLAN_KEY not in Store.saved
 
 
 @pytest.mark.parametrize("registry_was_written", [False, True])
@@ -859,6 +863,50 @@ def test_migration_stops_when_the_plan_cannot_be_read(caplog, monkeypatch):
     assert f"could not read .storage/{PLAN_KEY}" in caplog.text
     assert _unique_ids() == {"sensor.genset": GENSET_OLD}
     assert entry.minor_version == 1
+
+
+def test_refused_rename_is_tried_again_at_later_starts(monkeypatch):
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+    _migrate(entry)
+    # Hard stop: the registry lost the rename, and now refuses it
+    _lose_registry_changes(genset=GENSET_OLD)
+    update = ENTITY_REGISTRY.async_update_entity
+
+    def refuse(entity_id, *, new_unique_id):
+        raise ValueError("refused")
+
+    monkeypatch.setattr(ENTITY_REGISTRY, "async_update_entity", refuse)
+    _start(entry)
+    assert _unique_ids() == {"sensor.genset": GENSET_OLD}
+    assert PLAN_KEY in Store.saved
+
+    monkeypatch.setattr(ENTITY_REGISTRY, "async_update_entity", update)
+    _start(entry)
+    assert _unique_ids() == {"sensor.genset": GENSET_BATTERY}
+
+
+def test_setup_waits_when_a_plan_cannot_be_read(monkeypatch):
+    # Its renames may be missing; sensors must not attach to the old unique IDs
+    entry = _entry([GENSET_BATTERY], minor_version=2)
+
+    async def read_fails(self):
+        raise OSError("Input/output error")
+
+    monkeypatch.setattr(Store, "async_load", read_fails)
+
+    with pytest.raises(ConfigEntryNotReady, match="Input/output error"):
+        asyncio.run(integration.async_setup_entry(_Hass(), entry))
+
+
+def test_plan_survives_json():
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+    _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+
+    # The stub Store keeps what JSON gives back; the migration compares that
+    # with what it saved, so a value JSON changes would stop every upgrade
+    assert _migrate(entry) is True
+    assert isinstance(Store.saved[PLAN_KEY]["signal_moves"][0], list)
 
 
 def test_removing_the_entry_deletes_the_plan():
