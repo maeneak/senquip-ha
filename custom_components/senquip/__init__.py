@@ -12,6 +12,7 @@ from typing import Any
 from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -34,6 +35,8 @@ from .const import (
     CONF_MQTT_TOPIC,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
+    CONFIG_ENTRY_MINOR_VERSION,
+    CONFIG_ENTRY_VERSION,
     DEVICE_TIMEOUT,
     DOMAIN,
     KNOWN_INTERNAL_SENSORS,
@@ -47,6 +50,7 @@ from .fault_history import (
     fault_history_store_key,
     legacy_fault_history_store_key,
 )
+from .migrations import remap_signal_keys, vep1_signal_moves
 from .signal_keys import LEGACY_SELECTED_SENSORS_KEY, normalize_selected_signals
 
 _LOGGER = logging.getLogger(__name__)
@@ -476,6 +480,68 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.diagnostics = diag
         self._dm1_reports = dm1_reports
         return data
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Bring a config entry saved by an older version up to date.
+
+    Home Assistant calls this before setup when the entry's version differs
+    from the config flow's. An entry from a newer minor version is used as
+    it is; one from a newer major version cannot be read.
+    """
+    if entry.version > CONFIG_ENTRY_VERSION:
+        _LOGGER.error(
+            "Senquip entry %s was saved by a newer version of the integration", entry.title
+        )
+        return False
+    if entry.minor_version < 2:
+        await _async_renumber_vep1_signals(hass, entry)
+    return True
+
+
+async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Move signals of the old built-in VEP1 table to their J1939-71 SPNs.
+
+    A sensor's unique ID is built from its signal key, so the registry entry
+    is renamed with it: the entity keeps its entity ID, and so its history.
+    The selection is always renumbered, since the old key now reads different
+    bytes; an entity whose new unique ID is already taken is left behind.
+    """
+    available_profiles = await hass.async_add_executor_job(
+        discover_profiles, Path(__file__).parent / CAN_PROFILE_DIR
+    )
+    moves = vep1_signal_moves(
+        deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS)), available_profiles
+    )
+
+    device_id = entry.data.get(CONF_DEVICE_ID)
+    registry = er.async_get(hass)
+    for old_key, new_key in moves:
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{device_id}_{old_key}")
+        if entity_id is None:
+            continue
+        new_unique_id = f"{device_id}_{new_key}"
+        taken_by = registry.async_get_entity_id("sensor", DOMAIN, new_unique_id)
+        if taken_by is not None:
+            _LOGGER.warning(
+                "Could not move %s from %s to %s: already used by %s",
+                entity_id,
+                old_key,
+                new_key,
+                taken_by,
+            )
+            continue
+        registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
+        _LOGGER.info("Moved %s from %s to %s", entity_id, old_key, new_key)
+
+    new_data = dict(entry.data)
+    new_data[CONF_SELECTED_SIGNALS] = remap_signal_keys(
+        normalize_selected_signals(entry.data), moves
+    )
+    new_data.pop(LEGACY_SELECTED_SENSORS_KEY, None)
+    hass.config_entries.async_update_entry(
+        entry, data=new_data, version=CONFIG_ENTRY_VERSION, minor_version=2
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

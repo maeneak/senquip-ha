@@ -29,6 +29,7 @@ Data flow:
 | `custom_components/senquip/sensor.py` | Metadata resolution from canonical keys and device grouping (base + CAN sub-devices). |
 | `custom_components/senquip/fault_history.py` | Pure-Python persistent DM1 fault log used by the fault history sensor. |
 | `custom_components/senquip/can_catalogue.py` | Pure-Python `CANFrameCatalogue`: latest raw frame per CAN ID per port, with first/last seen. The coordinator records every CAN port (set up or not) in `_handle_message` and saves to `.storage` (`senquip.can_catalogue.<device_id>`) with a delayed save only on a new ID, an all-FF frame first carrying data, or `last_seen` over an hour old; only one delayed save is pending at a time (HA restarts a delayed save's timer on every call, so rescheduling would postpone the write forever); frames are timed by the payload's `ts` when plausible (`payload_time`), so replayed retained messages do not refresh `last_seen`; pruned hourly while running and before the options flow snapshots it; it saves at once on unload and is deleted in `async_remove_entry`. Recording and loading never raise. |
+| `custom_components/senquip/migrations.py` | Pure helpers for `async_migrate_entry` (config entry minor version 2, 0.11.1): `vep1_signal_moves` lists `(old_key, new_key)` for J1939 ports whose VEP1 definitions are the built-in ones (compared by identity, so a profile that defines PGN 65271 or the SPN, such as MAN, is skipped; inactive ports with a remembered protocol are included), `remap_signal_keys` applies them to `selected_signals` in one pass. `_async_renumber_vep1_signals` in `__init__.py` renames the sensors' registry unique IDs in that order (168 -> 158 before 167 -> 168), skipping with a warning when the target is taken, and saves the entry with `minor_version=2`. |
 | `custom_components/senquip/diagnostics.py` | Diagnostics payload using `selected_signals`, `port_configs`, and protocol-aware CAN summaries. |
 | `custom_components/senquip/can_protocols/base.py` | CAN protocol interface and discovered-signal type. |
 | `custom_components/senquip/can_protocols/registry.py` | Protocol registry/options. |
@@ -108,6 +109,7 @@ DM1 (PGN 65226) is decoded separately from normal SPNs.
 - `decode_spn` treats 16/24/32-bit continuous values above `0xFA..` (`_MULTI_BYTE_VALID_MAX`) as not available (reserved/error/N/A). 8-bit values keep their full range (source addresses 251-253 are valid)
 - Base database also has EOI (64914, SPN 3543 state enum), SHUTDN (65252, SPNs 1110/1109) and OI (65279, SPN 97), found on the Cummins gensets
 - Config flow `select_signals` (both flows) uses `_signal_choices` / `_signal_schema`: J1939 raw keys (`_is_unrecognised_key`) go in a collapsed `unrecognised` section (`raw_signals` field, HA `data_entry_flow.section`), all-FF raw samples are hidden unless selected, and `_selected_from_input` merges both lists. HA core's select option schema only allows value/label, so options cannot be disabled. J1939 discovery offers one raw key per PGN and names network PGNs (`_NETWORK_PGN_NAMES`). At runtime a raw key shared by several sources prefers a frame with data over an all-FF one within a payload only; across payloads it can still alternate (an all-FF frame from a single sender is a real 'not available')
+- VEP1 (PGN 65271) in the base database follows J1939-71: byte 1 SPN 114 (1 A/bit, -125 A), byte 2 SPN 115 (1 A/bit), bytes 3-4 SPN 167, bytes 5-6 SPN 168, bytes 7-8 SPN 158 (the MAN PDF documents the same layout). Up to 0.11.0 it sat two bytes late, so the Cummins gensets' battery voltage (bytes 5-6 only) was named `Charging System Potential` (SPN 167). A sensor's unique ID is `<device_id>_<signal_key>`, so renumbering a signal needs a config entry migration (bump `CONFIG_ENTRY_MINOR_VERSION` in `const.py`) to keep the entity and its history. The MAN profile still overrides the PGN (bytes 7-8 as SPN 168 `Battery Potential`, which the live engines send instead of bytes 5-6). The base LFC (182/250) and TD (962/963) byte positions are also swapped against J1939-71 and not yet corrected
 - EEC1 also carries `Engine Starter Mode` (SPN 1675, enum) and `Source Address of Controlling Device` (SPN 1483, no state class). The MAN engines report starter mode 1 (starter active, gear not engaged) at standstill with the key on
 
 ## Tests
@@ -135,6 +137,7 @@ Current notable tests:
 - `tests/test_fault_history.py`
 - `tests/test_dm1_followups.py`
 - `tests/test_engine_diagnostics.py`
+- `tests/test_vep1_layout.py`
 
 Tests run without Home Assistant installed by using stubs in:
 

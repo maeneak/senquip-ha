@@ -102,17 +102,17 @@
 | 3 | 105 | Intake Manifold Temp | 1°C/bit | -40°C | °C | -40–210 |
 | 4–8 | — | — | — | — | — | Not supported (0xFFFFFFFFFF) |
 
-### 18.2.8 — VEP1 (PGN 65271) `0x18FEF727` ⚠️ MAN-specific byte layout
+### 18.2.8 — VEP1 (PGN 65271) `0x18FEF727` ⚠️ Live engines differ from the PDF
 
 | Byte | SPN | Name | Resolution | Offset | Unit | Range | Notes |
 |------|-----|------|------------|--------|------|-------|-------|
 | 1 | — | Net Battery Current | — | — | — | — | Not supported (0xFF) |
 | 2 | — | Alternator Current | — | — | — | — | Not supported (0xFF) |
-| 3–4 | 167 | Alternator Potential (Voltage) | 0.05 V/bit | 0 | V | 0–3212.75 | **Standard J1939 puts SPN 167 at bytes 5–6** |
-| 5–6 | 168 | Battery Potential (Voltage) | 0.05 V/bit | 0 | V | 0–3212.75 | **Standard J1939 puts SPN 168 at bytes 7–8** |
-| 7–8 | — | Battery Potential (Switched) | — | — | — | — | Not supported (0xFFFF) |
+| 3–4 | 167 | Alternator Potential (Voltage) | 0.05 V/bit | 0 | V | 0–3212.75 | |
+| 5–6 | 168 | Battery Potential (Voltage) | 0.05 V/bit | 0 | V | 0–3212.75 | Live engines send 0xFFFF |
+| 7–8 | — | Battery Potential (Switched) | — | — | — | — | PDF: not supported (0xFFFF). Live engines send the battery voltage here (J1939 SPN 158) |
 
-> **Override required**: MAN moves SPN 167 to bytes 3–4 (standard: 5–6) and SPN 168 to bytes 5–6 (standard: 7–8). The `man_d2862.json` profile must override both byte positions.
+> The PDF layout is the standard J1939-71 one (byte 1 SPN 114, byte 2 SPN 115, bytes 3–4 SPN 167, bytes 5–6 SPN 168, bytes 7–8 SPN 158). The engines on the vessel send the battery voltage in bytes 7–8 and leave bytes 5–6 not available, e.g. `FFFF3002FFFF1F02` = 28.0 V alternator, 27.15 V battery. The `man_d2862.json` profile overrides the PGN: bytes 3–4 as `Alternator Voltage` (SPN 167) and bytes 7–8 as `Battery Potential`, kept under SPN 168 so existing entities are unchanged.
 
 ### 18.2.9 — AT1T1 (PGN 65110) `0x18FE5627`
 
@@ -349,8 +349,7 @@ All faults transmit with `FMI=2` for sensor failure OR the FMI listed under Warn
 
 | PGN | Field | Standard J1939 | MAN D2862 | Override Needed |
 |-----|-------|----------------|-----------|-----------------|
-| 65271 (VEP1) | SPN 167 byte position | Bytes 5–6 | **Bytes 3–4** | Yes |
-| 65271 (VEP1) | SPN 168 byte position | Bytes 7–8 | **Bytes 5–6** | Yes |
+| 65271 (VEP1) | Battery voltage byte position | Bytes 5–6 (SPN 168); bytes 7–8 are SPN 158 | PDF: bytes 5–6. **Live engines: bytes 7–8** | Yes (profile reads bytes 7–8 as SPN 168) |
 | 65257 (LFC) | SPN 182 byte position | Bytes 5–8 | **Bytes 1–4** | Yes |
 | 65257 (LFC) | SPN 250 byte position | Bytes 1–4 | **Bytes 5–8** | Yes |
 | 65254 (TD) | SPN 962 (Day) byte | Byte 4 | **Byte 5** | Maybe — verify |
