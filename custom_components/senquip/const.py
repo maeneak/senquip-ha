@@ -23,6 +23,11 @@ from homeassistant.const import (
 DOMAIN = "senquip"
 PLATFORMS = ["sensor", "binary_sensor"]
 
+# Config entry schema version. Minor 2 (0.11.1): signals from the built-in
+# VEP1 table renumbered to the J1939-71 layout (see migrations.py)
+CONFIG_ENTRY_VERSION = 1
+CONFIG_ENTRY_MINOR_VERSION = 2
+
 CONF_MQTT_TOPIC = "mqtt_topic"
 CONF_DEVICE_ID = "device_id"
 CONF_DEVICE_NAME = "device_name"

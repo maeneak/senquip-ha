@@ -36,6 +36,8 @@ from .const import (
     CONF_MQTT_TOPIC,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
+    CONFIG_ENTRY_MINOR_VERSION,
+    CONFIG_ENTRY_VERSION,
     DISCOVERY_TIMEOUT,
     DOMAIN,
     KNOWN_INTERNAL_SENSORS,
@@ -547,7 +549,9 @@ def _retained_signal_options(
 class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle config flow for Senquip Telemetry."""
 
-    VERSION = 1
+    # An entry saved with a lower minor version goes through async_migrate_entry
+    VERSION = CONFIG_ENTRY_VERSION
+    MINOR_VERSION = CONFIG_ENTRY_MINOR_VERSION
 
     @staticmethod
     @callback

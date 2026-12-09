@@ -151,6 +151,33 @@ def device_registry_async_get(hass):
     return DEVICE_REGISTRY
 
 
+class EntityRegistry:
+    """Stub entity registry; ``entities`` maps entity id to (domain, platform, unique id)."""
+
+    def __init__(self):
+        self.entities = {}
+
+    def async_get_entity_id(self, domain, platform, unique_id):
+        for entity_id, key in self.entities.items():
+            if key == (domain, platform, unique_id):
+                return entity_id
+        return None
+
+    def async_update_entity(self, entity_id, *, new_unique_id):
+        domain, platform, _ = self.entities[entity_id]
+        if self.async_get_entity_id(domain, platform, new_unique_id) is not None:
+            # Home Assistant refuses a unique id that is already registered
+            raise ValueError(f"Unique id '{new_unique_id}' is already in use")
+        self.entities[entity_id] = (domain, platform, new_unique_id)
+
+
+ENTITY_REGISTRY = EntityRegistry()
+
+
+def entity_registry_async_get(hass):
+    return ENTITY_REGISTRY
+
+
 class AddEntitiesCallback:
     pass
 
@@ -255,14 +282,18 @@ class RestoreEntity:
 # ---------------------------------------------------------------------------
 
 class ConfigEntry:
-    def __init__(self, data=None, entry_id="test_entry"):
+    def __init__(self, data=None, entry_id="test_entry", version=1, minor_version=1):
         self.data = data or {}
         self.entry_id = entry_id
+        self.title = entry_id
+        self.version = version
+        self.minor_version = minor_version
 
 
 class ConfigFlow:
     domain: str = ""
     VERSION: int = 1
+    MINOR_VERSION: int = 1
 
     def __init_subclass__(cls, *, domain: str = "", **kwargs):
         super().__init_subclass__(**kwargs)
