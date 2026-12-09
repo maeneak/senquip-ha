@@ -12,7 +12,9 @@ from custom_components.senquip.can_protocols.registry import get_can_protocol
 
 J1939 = get_can_protocol("j1939")
 BASE, _ = J1939.build_decoder([])
-PROFILES = discover_profiles(Path("custom_components/senquip/can_profiles"))
+PROFILES = discover_profiles(
+    Path(__file__).resolve().parent.parent / "custom_components" / "senquip" / "can_profiles"
+)
 MAN, _ = J1939.build_decoder([PROFILES["man_d2862.json"]])
 
 LFC = 0x18FEE900

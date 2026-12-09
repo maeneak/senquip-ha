@@ -42,7 +42,9 @@ from tests.ha_stubs import ENTITY_REGISTRY, ConfigEntry, Store
 
 J1939 = get_can_protocol("j1939")
 BASE, _ = J1939.build_decoder([])
-PROFILES = discover_profiles(Path("custom_components/senquip/can_profiles"))
+PROFILES = discover_profiles(
+    Path(__file__).resolve().parent.parent / "custom_components" / "senquip" / "can_profiles"
+)
 MAN_PROFILE = "man_d2862.json"
 MAN, _ = J1939.build_decoder([PROFILES[MAN_PROFILE]])
 
@@ -743,6 +745,103 @@ def test_migration_stops_when_the_plan_was_not_written(caplog, monkeypatch):
     assert _unique_ids() == {"sensor.genset": GENSET_OLD}
     assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_OLD]
     assert entry.minor_version == 1
+
+
+def test_migration_stops_when_the_write_raises(caplog, monkeypatch):
+    # Newer Home Assistant cores raise from async_save instead of logging
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+
+    async def write_raises(self, data):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Store, "async_save", write_raises)
+
+    with caplog.at_level(logging.ERROR, logger="custom_components.senquip"):
+        assert _migrate(entry) is False
+
+    assert f"could not write .storage/{PLAN_KEY}" in caplog.text
+    assert _unique_ids() == {"sensor.genset": GENSET_OLD}
+    assert entry.minor_version == 1
+
+
+def test_failed_write_is_noticed_when_an_older_plan_is_on_disk(monkeypatch):
+    _leftover_plan_of_a_removed_entry()
+    leftover = Store.saved[PLAN_KEY]
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+
+    async def write_fails(self, data):
+        """Home Assistant logs a failed write and returns; the old file stays."""
+
+    monkeypatch.setattr(Store, "async_save", write_fails)
+
+    assert _migrate(entry) is False
+
+    assert Store.saved[PLAN_KEY] is leftover
+    assert _unique_ids() == {"sensor.new_167": GENSET_OLD, "sensor.new_168": GENSET_BATTERY}
+    assert entry.minor_version == 1
+
+
+def test_untouched_plan_is_dropped_when_the_ports_changed_since():
+    selected = [GENSET_OLD, GENSET_BATTERY]
+    _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    _migrate(_entry(selected))
+    # Hard stop before the entry and the registry were written. Back on
+    # 0.11.0 the MAN profile is put on can1, which keeps its own layout
+    _lose_registry_changes(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    entry = _entry(selected)
+    entry.data[CONF_PORT_CONFIGS] = serialize_port_configs(
+        _port_configs(can1=_j1939(MAN_PROFILE), can2=_j1939(MAN_PROFILE))
+    )
+
+    assert _migrate(entry) is True
+
+    assert _unique_ids() == {"sensor.old_167": GENSET_OLD, "sensor.old_168": GENSET_BATTERY}
+    assert entry.data[CONF_SELECTED_SIGNALS] == selected
+    assert entry.minor_version == 2
+    # Nothing for a later setup to act on
+    assert PLAN_KEY not in Store.saved
+    _start(entry)
+    assert _unique_ids() == {"sensor.old_167": GENSET_OLD, "sensor.old_168": GENSET_BATTERY}
+
+
+def test_untouched_plan_is_replaced_when_the_sensors_changed_since():
+    selected = [GENSET_OLD]
+    _register(genset=GENSET_OLD)
+    _migrate(_entry(selected))
+    # Hard stop before anything was written; the sensor is then deleted and
+    # created again on 0.11.0, so the plan names a registry entry that is gone
+    ENTITY_REGISTRY.clear()
+    _register(genset_again=GENSET_OLD)
+    entry = _entry(selected)
+
+    assert _migrate(entry) is True
+
+    assert _unique_ids() == {"sensor.genset_again": GENSET_BATTERY}
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY]
+    assert [step["entity_id"] for step in Store.saved[PLAN_KEY]["moves"]] == [
+        "sensor.genset_again"
+    ]
+
+
+def test_carrying_on_repeats_the_warning_about_ports_left_alone(caplog):
+    def entry_with_a_missing_profile() -> ConfigEntry:
+        entry = _entry([GENSET_OLD])
+        entry.data[CONF_PORT_CONFIGS] = serialize_port_configs(
+            _port_configs(can1=_j1939(), can2=_j1939("gone.json"))
+        )
+        return entry
+
+    _register(genset=GENSET_OLD)
+    _migrate(entry_with_a_missing_profile())
+    # The registry was written, the entry was not: the migration carries on
+    entry = entry_with_a_missing_profile()
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.senquip"):
+        assert _migrate(entry) is True
+
+    assert _unique_ids() == {"sensor.genset": GENSET_BATTERY}
+    assert "can2 (profile gone.json could not be loaded)" in caplog.text
 
 
 def test_migration_stops_when_the_plan_cannot_be_read(caplog, monkeypatch):

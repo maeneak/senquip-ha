@@ -168,12 +168,18 @@ def stored_unique_id_moves(stored: Any, entry_id: str) -> list[dict[str, str]]:
 
 
 def resumable_plan(
-    stored: Any, entry_id: str
-) -> tuple[list[tuple[str, str]], list[dict[str, str]]] | None:
-    """Return ``(signal_moves, plan)`` of a stored plan a migration can carry on with.
+    stored: Any, entry_id: str, registry: Any
+) -> tuple[list[tuple[str, str]], list[str], list[dict[str, str]]] | None:
+    """Return ``(signal_moves, undecided, plan)`` of a stored plan to carry on with.
 
-    None unless the plan was made for this entry and is complete: the
-    selection has to follow the same signal moves as the registry.
+    A migration that runs again finds the plan of its interrupted run. It
+    must carry on with it when the registry already holds some of its
+    renames: planning again from the unique IDs would move those sensors a
+    second time. With none of them in the registry nothing has been done, and
+    the plan may be out of date (the ports or sensors changed on an older
+    version in between), so None is returned and the migration plans afresh.
+    None also for a plan of another entry or an incomplete one: the selection
+    has to follow the same signal moves as the registry.
     """
     plan = stored_unique_id_moves(stored, entry_id)
     if not plan or len(plan) != len(stored["moves"]):
@@ -190,7 +196,16 @@ def resumable_plan(
         ):
             return None
         pairs.append((move[0], move[1]))
-    return pairs, plan
+    if not any(
+        (entry := registry.async_get(step["id"])) is not None
+        and entry.unique_id == step["unique_id"]
+        for step in plan
+    ):
+        return None
+    undecided = stored.get("undecided")
+    if not isinstance(undecided, list):
+        undecided = []
+    return pairs, [port for port in undecided if isinstance(port, str)], plan
 
 
 def _unused_unique_id(registry: Any, domain: str, platform: str, unique_id: str) -> str:

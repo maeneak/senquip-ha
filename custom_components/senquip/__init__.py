@@ -521,6 +521,26 @@ def _unique_id_moves_store(hass: HomeAssistant, device_id: str, minor_version: i
     )
 
 
+async def _async_replace_stored_plan(
+    hass: HomeAssistant, device_id: str, minor_version: int, planned: dict[str, Any] | None
+) -> bool:
+    """Put a step's plan on disk, or with None delete it; False if that failed."""
+    store = _unique_id_moves_store(hass, device_id, minor_version)
+    try:
+        if planned is None:
+            await store.async_remove()
+        else:
+            await store.async_save(planned)
+        # Newer cores raise when a write fails; older ones only log it and
+        # leave any older file in place. So read the result back, through a
+        # new Store, which reads the file
+        on_disk = await _unique_id_moves_store(hass, device_id, minor_version).async_load()
+    except Exception:  # noqa: BLE001 - any failure gets the same answer
+        _LOGGER.exception("Could not write .storage/%s", store.key)
+        return False
+    return on_disk == planned
+
+
 async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Move signals of the old built-in VEP1 table to their J1939-71 SPNs.
 
@@ -544,13 +564,12 @@ async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) 
         )
         return False
 
-    resumed = resumable_plan(stored, entry.entry_id)
+    resumed = resumable_plan(stored, entry.entry_id, registry)
     if resumed is not None:
-        # An earlier run of this step stopped before the entry was saved.
-        # Carry on with its decisions: the registry may already hold the
-        # renames, and planning again from the unique IDs would then move a
-        # sensor twice
-        moves, plan = resumed
+        # An earlier run of this step got its renames into the registry but
+        # not the entry. Carry on with its decisions: planning again from the
+        # unique IDs would move those sensors a second time
+        moves, undecided, plan = resumed
     else:
         available_profiles = await hass.async_add_executor_job(
             discover_profiles, Path(__file__).parent / CAN_PROFILE_DIR
@@ -558,32 +577,34 @@ async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) 
         moves, undecided = vep1_signal_moves(
             deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS)), available_profiles
         )
-        for port in undecided:
-            _LOGGER.warning(
-                "Senquip %s: Vehicle Electrical Power (PGN 65271) signals on %s were not "
-                "renumbered for 0.11.1. If they read wrong, select them again in Configure",
-                entry.title,
-                port,
-            )
         plan = plan_unique_id_moves(registry, device_id, moves)
+        planned = None
         if plan:
-            await store.async_save(
-                {
-                    "entry_id": entry.entry_id,
-                    "signal_moves": [list(move) for move in moves],
-                    "moves": plan,
-                }
+            planned = {
+                "entry_id": entry.entry_id,
+                "signal_moves": [list(move) for move in moves],
+                "undecided": undecided,
+                "moves": plan,
+            }
+        # With no renames to make, a stored plan is one nothing came of:
+        # remove it, or setup would act on it later
+        if (planned is not None or stored is not None) and not await _async_replace_stored_plan(
+            hass, device_id, 2, planned
+        ):
+            _LOGGER.error(
+                "Senquip %s: could not write .storage/%s, so its sensors were not moved to "
+                "the 0.11.1 signal numbers. This is tried again at the next start",
+                entry.title,
+                store.key,
             )
-            # Home Assistant only logs a write that fails. Read the plan back
-            # (a new Store reads the file) before anything is changed
-            if await _unique_id_moves_store(hass, device_id, 2).async_load() is None:
-                _LOGGER.error(
-                    "Senquip %s: could not write .storage/%s, so its sensors were not moved "
-                    "to the 0.11.1 signal numbers. This is tried again at the next start",
-                    entry.title,
-                    store.key,
-                )
-                return False
+            return False
+    for port in undecided:
+        _LOGGER.warning(
+            "Senquip %s: Vehicle Electrical Power (PGN 65271) signals on %s were not "
+            "renumbered for 0.11.1. If they read wrong, select them again in Configure",
+            entry.title,
+            port,
+        )
     if plan:
         apply_unique_id_moves(registry, plan)
         hass.data.setdefault(DATA_UNIQUE_IDS_MOVED, set()).add(entry.entry_id)
