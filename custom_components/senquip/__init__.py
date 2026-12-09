@@ -49,10 +49,23 @@ from .fault_history import (
     fault_history_store_key,
     legacy_fault_history_store_key,
 )
-from .migrations import SUPERSEDED_UNIQUE_ID_SUFFIX, remap_signal_keys, vep1_signal_moves
+from .migrations import (
+    UNIQUE_ID_MOVES_STORE_VERSION,
+    apply_unique_id_moves,
+    plan_unique_id_moves,
+    remap_signal_keys,
+    stored_signal_moves,
+    stored_unique_id_moves,
+    unique_id_moves_store_key,
+    vep1_signal_moves,
+)
 from .signal_keys import LEGACY_SELECTED_SENSORS_KEY, normalize_selected_signals
 
 _LOGGER = logging.getLogger(__name__)
+
+# hass.data key: entry IDs whose registry unique IDs were changed in this run
+# of Home Assistant, so may not be on disk yet
+DATA_UNIQUE_IDS_MOVED = f"{DOMAIN}_unique_ids_moved"
 
 
 class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -498,6 +511,15 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+def _unique_id_moves_store(hass: HomeAssistant, device_id: str) -> Store:
+    return Store(
+        hass,
+        UNIQUE_ID_MOVES_STORE_VERSION,
+        unique_id_moves_store_key(device_id),
+        atomic_writes=True,
+    )
+
+
 async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Move signals of the old built-in VEP1 table to their J1939-71 SPNs.
 
@@ -520,33 +542,25 @@ async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) 
 
     device_id = entry.data.get(CONF_DEVICE_ID)
     registry = er.async_get(hass)
-    for old_key, new_key in moves:
-        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{device_id}_{old_key}")
-        if entity_id is None:
-            continue
-        new_unique_id = f"{device_id}_{new_key}"
-        try:
-            in_the_way = registry.async_get_entity_id("sensor", DOMAIN, new_unique_id)
-            if in_the_way is not None:
-                # No signal continues in this entity: its key was not decoded
-                # on this port before, or no longer reads the same bytes. Set
-                # it aside so the moved signal's history stays in one entity
-                registry.async_update_entity(
-                    in_the_way, new_unique_id=f"{new_unique_id}{SUPERSEDED_UNIQUE_ID_SUFFIX}"
-                )
-                _LOGGER.warning(
-                    "%s held the unique ID of %s and was set aside for %s; it can be deleted",
-                    in_the_way,
-                    new_key,
-                    entity_id,
-                )
-            registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
-        except ValueError as err:
-            _LOGGER.error(
-                "Could not move %s from %s to %s: %s", entity_id, old_key, new_key, err
+    store = _unique_id_moves_store(hass, device_id)
+    # A plan already stored for this step is from a run that stopped before
+    # the entry was saved. Reuse it: the registry may hold its renames, and
+    # planning again from the unique IDs would then move a sensor twice. The
+    # selection follows the signal moves that plan was made for
+    stored = await store.async_load()
+    plan = stored_unique_id_moves(stored, minor_version=2)
+    if plan:
+        moves = stored_signal_moves(stored) or moves
+    else:
+        plan = plan_unique_id_moves(registry, device_id, moves)
+        if plan:
+            # Saved before anything changes (see migrations.py)
+            await store.async_save(
+                {"minor_version": 2, "signal_moves": [list(move) for move in moves], "moves": plan}
             )
-            continue
-        _LOGGER.info("Moved %s from %s to %s", entity_id, old_key, new_key)
+    if plan:
+        apply_unique_id_moves(registry, plan)
+        hass.data.setdefault(DATA_UNIQUE_IDS_MOVED, set()).add(entry.entry_id)
 
     new_data = dict(entry.data)
     new_data[CONF_SELECTED_SIGNALS] = remap_signal_keys(
@@ -558,8 +572,41 @@ async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) 
     )
 
 
+async def _async_finish_unique_id_moves(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Complete or confirm the unique ID moves a migration planned.
+
+    Runs at every setup. A stored plan whose renames are missing from the
+    registry means Home Assistant stopped before the registry was written:
+    they are made again and the plan is kept. A plan with nothing left to do
+    is deleted, but not in the run that made the changes, since the registry
+    may still be unwritten.
+    """
+    if entry.entry_id in hass.data.get(DATA_UNIQUE_IDS_MOVED, ()):
+        return
+    device_id = entry.data.get(CONF_DEVICE_ID)
+    if not device_id:
+        return
+    store = _unique_id_moves_store(hass, device_id)
+    stored = await store.async_load()
+    if stored is None:
+        return
+    if apply_unique_id_moves(er.async_get(hass), stored_unique_id_moves(stored)):
+        _LOGGER.warning(
+            "Senquip %s: finished renaming sensors after an unclean stop during an upgrade",
+            entry.title,
+        )
+        hass.data.setdefault(DATA_UNIQUE_IDS_MOVED, set()).add(entry.entry_id)
+        return
+    await store.async_remove()
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Senquip Telemetry from a config entry."""
+    try:
+        await _async_finish_unique_id_moves(hass, entry)
+    except Exception:  # noqa: BLE001 - setup must not fail on a leftover plan
+        _LOGGER.exception("Could not check planned sensor unique ID moves")
+
     normalized_selected = normalize_selected_signals(entry.data)
     legacy_present = LEGACY_SELECTED_SENSORS_KEY in entry.data
     current_selected = entry.data.get(CONF_SELECTED_SIGNALS)
@@ -604,6 +651,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     device_id = entry.data.get(CONF_DEVICE_ID)
     if not device_id:
         return
+    await _unique_id_moves_store(hass, device_id).async_remove()
     await Store(
         hass, CAN_CATALOGUE_STORE_VERSION, can_catalogue_store_key(device_id), atomic_writes=True
     ).async_remove()

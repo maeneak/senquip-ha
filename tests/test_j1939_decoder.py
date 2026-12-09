@@ -110,18 +110,18 @@ class TestDecodeSPN:
         assert result == 503.95
 
     def test_spn250_total_fuel(self, decoder):
-        """SPN 250: bytes 1-4 = [0xE2, 0x02, 0x00, 0x00], LE=738, ×0.5 = 369.0 L."""
+        """SPN 250: bytes 5-8 = [0xBC, 0x1E, 0x02, 0x00], LE=138940, ×0.5 = 69470.0 L."""
         data = bytes.fromhex("E2020000BC1E0200")
         spn_def = SPN_DATABASE[250]
         result = decoder.decode_spn(spn_def, data)
-        assert result == 369.0
+        assert result == 69470.0
 
     def test_spn182_trip_fuel(self, decoder):
-        """SPN 182: bytes 5-8 = [0xBC, 0x1E, 0x02, 0x00], LE=138940, ×0.5 = 69470.0 L."""
+        """SPN 182: bytes 1-4 = [0xE2, 0x02, 0x00, 0x00], LE=738, ×0.5 = 369.0 L."""
         data = bytes.fromhex("E2020000BC1E0200")
         spn_def = SPN_DATABASE[182]
         result = decoder.decode_spn(spn_def, data)
-        assert result == 69470.0
+        assert result == 369.0
 
     def test_not_available_returns_none(self, decoder):
         """All-ones (0xFF for 8-bit) means 'not available' → None."""
@@ -185,8 +185,8 @@ class TestDecodeFrame:
     def test_lfc_frame(self, decoder):
         """Decode LFC frame — total fuel and trip fuel."""
         results = decoder.decode_frame(419358976, "E2020000BC1E0200")
-        assert results[250] == 369.0
-        assert results[182] == 69470.0
+        assert results[182] == 369.0
+        assert results[250] == 69470.0
 
     def test_unknown_pgn_returns_empty(self, decoder):
         """Unknown PGN yields an empty dict."""

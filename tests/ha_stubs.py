@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 
@@ -152,10 +152,40 @@ def device_registry_async_get(hass):
 
 
 class EntityRegistry:
-    """Stub entity registry; ``entities`` maps entity id to (domain, platform, unique id)."""
+    """Stub entity registry; ``entities`` maps entity id to (domain, platform, unique id).
+
+    Like Home Assistant's, each entry also has a permanent ``id`` that
+    ``async_get`` accepts in place of the entity id.
+    """
 
     def __init__(self):
         self.entities = {}
+        self._ids = {}
+        self._next_id = 1
+
+    def clear(self):
+        self.entities.clear()
+        self._ids.clear()
+
+    def async_get(self, entity_id_or_uuid):
+        entity_id = entity_id_or_uuid
+        if entity_id not in self.entities:
+            entity_id = next(
+                (key for key, value in self._ids.items() if value == entity_id_or_uuid), None
+            )
+            if entity_id not in self.entities:
+                return None
+        domain, platform, unique_id = self.entities[entity_id]
+        if entity_id not in self._ids:
+            self._ids[entity_id] = f"registry-id-{self._next_id}"
+            self._next_id += 1
+        return SimpleNamespace(
+            id=self._ids[entity_id],
+            entity_id=entity_id,
+            domain=domain,
+            platform=platform,
+            unique_id=unique_id,
+        )
 
     def async_get_entity_id(self, domain, platform, unique_id):
         for entity_id, key in self.entities.items():

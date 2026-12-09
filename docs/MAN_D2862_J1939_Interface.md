@@ -148,7 +148,7 @@
 | 7 | 1601 | Local Minute Offset | 1 min/bit | -125 | min | -125–125 | |
 | 8 | 1602 | Local Hour Offset | 1 h/bit | -125 | h | -125–125 | |
 
-> MAN follows J1939-71 here: Month (SPN 963) at byte 4, Day (SPN 962) at byte 5. The integration's base table has the two the wrong way round (Day at byte 4, Month at byte 5), which is an error in the base table, not a MAN deviation. The `man_d2862.json` profile defines both SPNs at the positions above, so MAN ports decode the date correctly.
+> MAN follows J1939-71 here: Month (SPN 963) at byte 4, Day (SPN 962) at byte 5 (live frame `98310F0C1C297D7D` on 7 December 2026: byte 4 = 12, byte 5 = 7 days). Up to 0.11.1 the integration's base table had the two the wrong way round, an error in the base table and not a MAN deviation; 0.11.2 corrected it. The `man_d2862.json` profile still defines both SPNs, at the same positions as the base table.
 
 ### 18.2.12 — EH (PGN 65253) `0x18FEE527`
 
@@ -164,14 +164,14 @@
 | 1–2 | 183 | Fuel Rate | 0.05 L/h per bit | 0 | L/h | 0–3212.75 |
 | 3–8 | — | — | — | — | — | Not supported (0xFFFFFFFFFFFF) |
 
-### 18.2.14 — LFC (PGN 65257) `0x18FEE927` ⚠️ Base table has the two swapped
+### 18.2.14 — LFC (PGN 65257) `0x18FEE927`
 
 | Byte | SPN | Name | Resolution | Offset | Unit | Range |
 |------|-----|------|------------|--------|------|-------|
 | 1–4 | 182 | Engine Trip Fuel | 0.5 L/bit | 0 | L | 0–2105540607.5 |
 | 5–8 | 250 | Engine Total Fuel Used | 0.5 L/bit | 0 | L | 0–2105540607.5 |
 
-> MAN follows J1939-71 here: SPN 182 (Trip) at bytes 1–4, SPN 250 (Total) at bytes 5–8. The integration's base table has them the wrong way round (SPN 250 at bytes 1–4, SPN 182 at bytes 5–8), which is an error in the base table, not a MAN deviation. The `man_d2862.json` profile defines both SPNs at the positions above; ports without a profile still show the two swapped.
+> MAN follows J1939-71 here: SPN 182 (Trip) at bytes 1–4, SPN 250 (Total) at bytes 5–8 (live frame `89040000B15C0700`: trip 580.5 L, total 241240.5 L). Up to 0.11.1 the integration's base table had them the wrong way round, an error in the base table and not a MAN deviation; 0.11.2 corrected it. The `man_d2862.json` profile still defines both SPNs, at the same positions as the base table.
 
 ### 18.2.15 — AT1SI2 (PGN 64701) `0x18FCBD27`
 
@@ -350,8 +350,8 @@ All faults transmit with `FMI=2` for sensor failure OR the FMI listed under Warn
 | PGN | Field | Standard J1939 | MAN D2862 | Override Needed |
 |-----|-------|----------------|-----------|-----------------|
 | 65271 (VEP1) | Battery voltage byte position | Bytes 5–6 (SPN 168); bytes 7–8 are SPN 158 | PDF: bytes 5–6. **Live engines: bytes 7–8** | Yes (profile reads bytes 7–8 as SPN 168) |
-| 65257 (LFC) | SPN 182 / 250 byte positions | 182 in bytes 1–4, 250 in bytes 5–8 | Same as standard | Yes, only because the base table has the two swapped |
-| 65254 (TD) | SPN 963 (Month) / 962 (Day) bytes | Month in byte 4, Day in byte 5 | Same as standard | Yes, only because the base table has the two swapped |
+| 65257 (LFC) | SPN 182 / 250 byte positions | 182 in bytes 1–4, 250 in bytes 5–8 | Same as standard | No (the base table had the two swapped up to 0.11.1) |
+| 65254 (TD) | SPN 963 (Month) / 962 (Day) bytes | Month in byte 4, Day in byte 5 | Same as standard | No (the base table had the two swapped up to 0.11.1) |
 | 65272 (TF) | SPN 127 resolution | 4 kPa/bit | **160 mbar/bit (16 kPa/bit)** | Maybe — verify |
 | 65226 (DM1) | SPN byte order in DTC | Little-endian | PDF example big-endian; **live engines little-endian** | No (resolved 2026-11-27) |
 | 65308 | Entire PGN | Not in standard | **MAN-proprietary** | Profile-only |
