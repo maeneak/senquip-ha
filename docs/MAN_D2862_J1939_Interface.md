@@ -142,13 +142,13 @@
 | 1 | 959 | Seconds | 0.25 s/bit | 0 | s | 0–59.75 | MAN internal UTC |
 | 2 | 960 | Minutes | 1 min/bit | 0 | min | 0–59 | |
 | 3 | 961 | Hours | 1 h/bit | 0 | h | 0–23 | |
-| 4 | 963 | Month | 1 month/bit | 0 | month | 0–12 | **Standard J1939: byte 4 = SPN 962 (Day), byte 5 = SPN 963 (Month)** |
-| 5 | 962 | Day | 0.25 day/bit | 0 | day | 0–31.75 | **MAN swaps Day/Month vs standard** |
+| 4 | 963 | Month | 1 month/bit | 0 | month | 0–12 | Same as J1939-71 |
+| 5 | 962 | Day | 0.25 day/bit | 0 | day | 0–31.75 | Same as J1939-71 |
 | 6 | 964 | Year | 1 year/bit | 1985 | year | 1985–2235 | |
 | 7 | 1601 | Local Minute Offset | 1 min/bit | -125 | min | -125–125 | |
 | 8 | 1602 | Local Hour Offset | 1 h/bit | -125 | h | -125–125 | |
 
-> **Warning**: MAN swaps bytes 4 and 5 relative to standard J1939 — Month at byte 4, Day at byte 5. Standard J1939 has Day at byte 4 (SPN 962) and Month at byte 5 (SPN 963). Our standard database follows J1939 ordering. If MAN CAN2 dates appear wrong, a profile override for byte positions is needed.
+> MAN follows J1939-71 here: Month (SPN 963) at byte 4, Day (SPN 962) at byte 5. The integration's base table has the two the wrong way round (Day at byte 4, Month at byte 5), which is an error in the base table, not a MAN deviation. The `man_d2862.json` profile defines both SPNs at the positions above, so MAN ports decode the date correctly.
 
 ### 18.2.12 — EH (PGN 65253) `0x18FEE527`
 
@@ -164,14 +164,14 @@
 | 1–2 | 183 | Fuel Rate | 0.05 L/h per bit | 0 | L/h | 0–3212.75 |
 | 3–8 | — | — | — | — | — | Not supported (0xFFFFFFFFFFFF) |
 
-### 18.2.14 — LFC (PGN 65257) `0x18FEE927` ⚠️ MAN-specific byte order
+### 18.2.14 — LFC (PGN 65257) `0x18FEE927` ⚠️ Base table has the two swapped
 
 | Byte | SPN | Name | Resolution | Offset | Unit | Range |
 |------|-----|------|------------|--------|------|-------|
 | 1–4 | 182 | Engine Trip Fuel | 0.5 L/bit | 0 | L | 0–2105540607.5 |
 | 5–8 | 250 | Engine Total Fuel Used | 0.5 L/bit | 0 | L | 0–2105540607.5 |
 
-> **Override required**: Standard J1939 has SPN 250 (Total) at bytes 1–4 and SPN 182 (Trip) at bytes 5–8. MAN swaps them — SPN 182 (Trip) at bytes 1–4, SPN 250 (Total) at bytes 5–8. The `man_d2862.json` profile must override both byte positions.
+> MAN follows J1939-71 here: SPN 182 (Trip) at bytes 1–4, SPN 250 (Total) at bytes 5–8. The integration's base table has them the wrong way round (SPN 250 at bytes 1–4, SPN 182 at bytes 5–8), which is an error in the base table, not a MAN deviation. The `man_d2862.json` profile defines both SPNs at the positions above; ports without a profile still show the two swapped.
 
 ### 18.2.15 — AT1SI2 (PGN 64701) `0x18FCBD27`
 
@@ -350,10 +350,8 @@ All faults transmit with `FMI=2` for sensor failure OR the FMI listed under Warn
 | PGN | Field | Standard J1939 | MAN D2862 | Override Needed |
 |-----|-------|----------------|-----------|-----------------|
 | 65271 (VEP1) | Battery voltage byte position | Bytes 5–6 (SPN 168); bytes 7–8 are SPN 158 | PDF: bytes 5–6. **Live engines: bytes 7–8** | Yes (profile reads bytes 7–8 as SPN 168) |
-| 65257 (LFC) | SPN 182 byte position | Bytes 5–8 | **Bytes 1–4** | Yes |
-| 65257 (LFC) | SPN 250 byte position | Bytes 1–4 | **Bytes 5–8** | Yes |
-| 65254 (TD) | SPN 962 (Day) byte | Byte 4 | **Byte 5** | Maybe — verify |
-| 65254 (TD) | SPN 963 (Month) byte | Byte 5 | **Byte 4** | Maybe — verify |
+| 65257 (LFC) | SPN 182 / 250 byte positions | 182 in bytes 1–4, 250 in bytes 5–8 | Same as standard | Yes, only because the base table has the two swapped |
+| 65254 (TD) | SPN 963 (Month) / 962 (Day) bytes | Month in byte 4, Day in byte 5 | Same as standard | Yes, only because the base table has the two swapped |
 | 65272 (TF) | SPN 127 resolution | 4 kPa/bit | **160 mbar/bit (16 kPa/bit)** | Maybe — verify |
 | 65226 (DM1) | SPN byte order in DTC | Little-endian | PDF example big-endian; **live engines little-endian** | No (resolved 2026-11-27) |
 | 65308 | Entire PGN | Not in standard | **MAN-proprietary** | Profile-only |

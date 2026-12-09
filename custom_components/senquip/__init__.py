@@ -35,7 +35,6 @@ from .const import (
     CONF_MQTT_TOPIC,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
-    CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     DEVICE_TIMEOUT,
     DOMAIN,
@@ -50,7 +49,7 @@ from .fault_history import (
     fault_history_store_key,
     legacy_fault_history_store_key,
 )
-from .migrations import remap_signal_keys, vep1_signal_moves
+from .migrations import SUPERSEDED_UNIQUE_ID_SUFFIX, remap_signal_keys, vep1_signal_moves
 from .signal_keys import LEGACY_SELECTED_SENSORS_KEY, normalize_selected_signals
 
 _LOGGER = logging.getLogger(__name__)
@@ -504,15 +503,20 @@ async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) 
 
     A sensor's unique ID is built from its signal key, so the registry entry
     is renamed with it: the entity keeps its entity ID, and so its history.
-    The selection is always renumbered, since the old key now reads different
-    bytes; an entity whose new unique ID is already taken is left behind.
     """
     available_profiles = await hass.async_add_executor_job(
         discover_profiles, Path(__file__).parent / CAN_PROFILE_DIR
     )
-    moves = vep1_signal_moves(
+    moves, undecided = vep1_signal_moves(
         deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS)), available_profiles
     )
+    for port in undecided:
+        _LOGGER.warning(
+            "Senquip %s: Vehicle Electrical Power (PGN 65271) signals on %s were not "
+            "renumbered for 0.11.1. If they read wrong, select them again in Configure",
+            entry.title,
+            port,
+        )
 
     device_id = entry.data.get(CONF_DEVICE_ID)
     registry = er.async_get(hass)
@@ -521,17 +525,27 @@ async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) 
         if entity_id is None:
             continue
         new_unique_id = f"{device_id}_{new_key}"
-        taken_by = registry.async_get_entity_id("sensor", DOMAIN, new_unique_id)
-        if taken_by is not None:
-            _LOGGER.warning(
-                "Could not move %s from %s to %s: already used by %s",
-                entity_id,
-                old_key,
-                new_key,
-                taken_by,
+        try:
+            in_the_way = registry.async_get_entity_id("sensor", DOMAIN, new_unique_id)
+            if in_the_way is not None:
+                # No signal continues in this entity: its key was not decoded
+                # on this port before, or no longer reads the same bytes. Set
+                # it aside so the moved signal's history stays in one entity
+                registry.async_update_entity(
+                    in_the_way, new_unique_id=f"{new_unique_id}{SUPERSEDED_UNIQUE_ID_SUFFIX}"
+                )
+                _LOGGER.warning(
+                    "%s held the unique ID of %s and was set aside for %s; it can be deleted",
+                    in_the_way,
+                    new_key,
+                    entity_id,
+                )
+            registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
+        except ValueError as err:
+            _LOGGER.error(
+                "Could not move %s from %s to %s: %s", entity_id, old_key, new_key, err
             )
             continue
-        registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
         _LOGGER.info("Moved %s from %s to %s", entity_id, old_key, new_key)
 
     new_data = dict(entry.data)

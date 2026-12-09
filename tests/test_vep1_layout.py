@@ -6,6 +6,7 @@ Potential" (SPN 167). Frames are verbatim from the boat.
 """
 
 import asyncio
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,7 +27,11 @@ from custom_components.senquip.const import (
     build_default_port_configs,
     serialize_port_configs,
 )
-from custom_components.senquip.migrations import remap_signal_keys, vep1_signal_moves
+from custom_components.senquip.migrations import (
+    SUPERSEDED_UNIQUE_ID_SUFFIX,
+    remap_signal_keys,
+    vep1_signal_moves,
+)
 from tests.ha_stubs import ENTITY_REGISTRY, ConfigEntry
 
 J1939 = get_can_protocol("j1939")
@@ -131,25 +136,43 @@ def _j1939(*profiles: str, active: bool = True) -> PortConfig:
 
 
 def test_only_ports_on_the_built_in_table_move():
-    moves = vep1_signal_moves(_port_configs(can1=_j1939(), can2=_j1939(MAN_PROFILE)), PROFILES)
+    moves, undecided = vep1_signal_moves(
+        _port_configs(can1=_j1939(), can2=_j1939(MAN_PROFILE)), PROFILES
+    )
     # 168 -> 158 first, so 167 -> 168 lands on a free key
     assert moves == [(GENSET_BATTERY, GENSET_KEYSWITCH), (GENSET_OLD, GENSET_BATTERY)]
+    assert undecided == []
 
 
 def test_inactive_port_with_remembered_protocol_moves():
     # Its entities stay in the registry and come back when the port does
-    moves = vep1_signal_moves(_port_configs(can1=_j1939(active=False)), PROFILES)
+    moves, _ = vep1_signal_moves(_port_configs(can1=_j1939(active=False)), PROFILES)
     assert moves == [(GENSET_BATTERY, GENSET_KEYSWITCH), (GENSET_OLD, GENSET_BATTERY)]
 
 
 def test_ports_without_j1939_do_not_move():
     configs = _port_configs(can1=PortConfig(family="can", active=True, protocol="nmea2000"))
-    assert vep1_signal_moves(configs, PROFILES) == []
+    assert vep1_signal_moves(configs, PROFILES) == ([], [])
 
 
-def test_a_profile_that_is_no_longer_installed_counts_as_built_in():
-    moves = vep1_signal_moves(_port_configs(can2=_j1939("gone.json")), PROFILES)
-    assert moves == [(MAN_BATTERY, "can.can2.j1939.spn158"), (MAN_ALTERNATOR, MAN_BATTERY)]
+def test_a_port_whose_profile_cannot_be_loaded_is_left_alone():
+    # The profile may define VEP1 itself, as the MAN one does: do not guess
+    moves, undecided = vep1_signal_moves(
+        _port_configs(can1=_j1939(), can2=_j1939(MAN_PROFILE, "gone.json")), PROFILES
+    )
+    assert moves == [(GENSET_BATTERY, GENSET_KEYSWITCH), (GENSET_OLD, GENSET_BATTERY)]
+    assert undecided == ["can2 (profile gone.json could not be loaded)"]
+
+
+def test_a_profile_for_another_protocol_is_ignored_as_at_runtime():
+    other = CANProfile(
+        filename="other.json", name="Other", base_protocol="nmea2000", description="", protocol_data={}
+    )
+    moves, undecided = vep1_signal_moves(
+        _port_configs(can1=_j1939("other.json")), {"other.json": other}
+    )
+    assert moves == [(GENSET_BATTERY, GENSET_KEYSWITCH), (GENSET_OLD, GENSET_BATTERY)]
+    assert undecided == []
 
 
 def test_a_profile_that_already_had_the_standard_layout_does_not_move():
@@ -183,7 +206,7 @@ def test_a_profile_that_already_had_the_standard_layout_does_not_move():
         },
     )
     configs = _port_configs(can1=_j1939("own_vep1.json"))
-    assert vep1_signal_moves(configs, {"own_vep1.json": profile}) == []
+    assert vep1_signal_moves(configs, {"own_vep1.json": profile}) == ([], [])
 
 
 def test_remap_moves_each_key_once():
@@ -322,19 +345,65 @@ def test_unregistered_entities_are_not_needed():
     assert _unique_ids() == {}
 
 
-def test_taken_unique_id_leaves_the_entity_and_still_renumbers():
-    entry = _entry([GENSET_OLD])
+def test_entity_on_the_new_unique_id_is_set_aside():
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+    # A leftover spn158 entity: nothing on this port decoded that key before
     _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY, stray_158=GENSET_KEYSWITCH)
 
     assert _migrate(entry) is True
 
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY, GENSET_KEYSWITCH]
+    assert _unique_ids() == {
+        "sensor.old_167": GENSET_BATTERY,
+        "sensor.old_168": GENSET_KEYSWITCH,
+        "sensor.stray_158": GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX,
+    }
+
+
+def test_a_rename_the_registry_refuses_does_not_stop_the_migration(caplog):
+    entry = _entry([GENSET_OLD])
+    _register(
+        old_167=GENSET_OLD,
+        old_168=GENSET_BATTERY,
+        stray_158=GENSET_KEYSWITCH,
+        set_aside_before=GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX,
+    )
+
+    with caplog.at_level(logging.ERROR, logger="custom_components.senquip"):
+        assert _migrate(entry) is True
+
     assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY]
     assert entry.minor_version == 2
+    # 168 -> 158 fails (the stray entity cannot be set aside a second time);
+    # 167 -> 168 still goes through, so the selected signal keeps its history
+    assert "Could not move sensor.old_168" in caplog.text
     assert _unique_ids() == {
-        "sensor.old_167": GENSET_OLD,
-        "sensor.old_168": GENSET_BATTERY,
+        "sensor.old_167": GENSET_BATTERY,
+        "sensor.old_168": GENSET_BATTERY + SUPERSEDED_UNIQUE_ID_SUFFIX,
         "sensor.stray_158": GENSET_KEYSWITCH,
+        "sensor.set_aside_before": GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX,
     }
+
+
+def test_port_with_a_missing_profile_keeps_its_signals(caplog):
+    # can2 names the MAN profile and one that is gone; can1 is still migrated
+    entry = _entry([GENSET_OLD, MAN_ALTERNATOR, MAN_BATTERY])
+    entry.data[CONF_PORT_CONFIGS] = serialize_port_configs(
+        _port_configs(can1=_j1939(), can2=_j1939("gone.json"))
+    )
+    _register(genset=GENSET_OLD, man_alternator=MAN_ALTERNATOR, man_battery=MAN_BATTERY)
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.senquip"):
+        assert _migrate(entry) is True
+
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY, MAN_ALTERNATOR, MAN_BATTERY]
+    assert entry.minor_version == 2
+    assert _unique_ids() == {
+        "sensor.genset": GENSET_BATTERY,
+        "sensor.man_alternator": MAN_ALTERNATOR,
+        "sensor.man_battery": MAN_BATTERY,
+    }
+    assert "can2 (profile gone.json could not be loaded)" in caplog.text
 
 
 def test_entry_from_a_newer_minor_version_is_left_alone():
