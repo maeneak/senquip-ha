@@ -87,6 +87,9 @@ _ha_helpers_device = ModuleType("homeassistant.helpers.device_registry")
 _ha_helpers_device.DeviceInfo = ha_stubs.DeviceInfo
 _ha_helpers_device.async_get = ha_stubs.device_registry_async_get
 
+_ha_exceptions = ModuleType("homeassistant.exceptions")
+_ha_exceptions.ConfigEntryNotReady = ha_stubs.ConfigEntryNotReady
+
 _ha_helpers_entity_registry = ModuleType("homeassistant.helpers.entity_registry")
 _ha_helpers_entity_registry.async_get = ha_stubs.entity_registry_async_get
 
@@ -133,6 +136,7 @@ sys.modules.update({
     "homeassistant.components.binary_sensor": _ha_binary_sensor,
     "homeassistant.config_entries": _ha_config_entries,
     "homeassistant.data_entry_flow": _ha_flow,
+    "homeassistant.exceptions": _ha_exceptions,
     "homeassistant.helpers": _ha_helpers,
     "homeassistant.helpers.selector": _ha_helpers_selector,
     "homeassistant.helpers.update_coordinator": _ha_helpers_coordinator,

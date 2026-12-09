@@ -12,7 +12,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_components.senquip import async_migrate_entry
+import custom_components.senquip as integration
+from custom_components.senquip import (
+    _async_finish_unique_id_moves,
+    async_migrate_entry,
+    async_remove_entry,
+)
 from custom_components.senquip.can_profiles.loader import CANProfile, discover_profiles
 from custom_components.senquip.can_protocols.registry import get_can_protocol
 from custom_components.senquip.config_flow import SenquipConfigFlow
@@ -30,13 +35,16 @@ from custom_components.senquip.const import (
 from custom_components.senquip.migrations import (
     SUPERSEDED_UNIQUE_ID_SUFFIX,
     remap_signal_keys,
+    unique_id_moves_store_key,
     vep1_signal_moves,
 )
-from tests.ha_stubs import ENTITY_REGISTRY, ConfigEntry
+from tests.ha_stubs import ENTITY_REGISTRY, ConfigEntry, ConfigEntryNotReady, Store
 
 J1939 = get_can_protocol("j1939")
 BASE, _ = J1939.build_decoder([])
-PROFILES = discover_profiles(Path("custom_components/senquip/can_profiles"))
+PROFILES = discover_profiles(
+    Path(__file__).resolve().parent.parent / "custom_components" / "senquip" / "can_profiles"
+)
 MAN_PROFILE = "man_d2862.json"
 MAN, _ = J1939.build_decoder([PROFILES[MAN_PROFILE]])
 
@@ -230,7 +238,10 @@ def test_remap_drops_a_duplicate_target():
 
 
 class _Hass:
+    """One run of Home Assistant: ``data`` starts empty at every start."""
+
     def __init__(self) -> None:
+        self.data = {}
         self.config_entries = SimpleNamespace(async_update_entry=self._update_entry)
 
     async def async_add_executor_job(self, func, *args):
@@ -245,10 +256,12 @@ class _Hass:
 
 
 @pytest.fixture(autouse=True)
-def _empty_entity_registry():
-    ENTITY_REGISTRY.entities.clear()
+def _empty_registry_and_storage():
+    ENTITY_REGISTRY.clear()
+    Store.saved.clear()
     yield
-    ENTITY_REGISTRY.entities.clear()
+    ENTITY_REGISTRY.clear()
+    Store.saved.clear()
 
 
 def _entry(selected: list[str], **kwargs) -> ConfigEntry:
@@ -276,8 +289,16 @@ def _unique_ids() -> dict[str, str]:
     }
 
 
-def _migrate(entry: ConfigEntry) -> bool:
-    return asyncio.run(async_migrate_entry(_Hass(), entry))
+def _migrate(entry: ConfigEntry, hass: _Hass | None = None) -> bool:
+    return asyncio.run(async_migrate_entry(hass or _Hass(), entry))
+
+
+def _start(entry: ConfigEntry, hass: _Hass | None = None) -> None:
+    """The part of setup that finishes or confirms planned unique ID moves."""
+    asyncio.run(_async_finish_unique_id_moves(hass or _Hass(), entry))
+
+
+PLAN_KEY = unique_id_moves_store_key(DEVICE, 2)
 
 
 def test_config_flow_saves_new_entries_at_the_current_version():
@@ -356,32 +377,49 @@ def test_entity_on_the_new_unique_id_is_set_aside():
     assert _unique_ids() == {
         "sensor.old_167": GENSET_BATTERY,
         "sensor.old_168": GENSET_KEYSWITCH,
-        "sensor.stray_158": GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX,
+        "sensor.stray_158": GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX + "1",
     }
 
 
-def test_a_rename_the_registry_refuses_does_not_stop_the_migration(caplog):
-    entry = _entry([GENSET_OLD])
+def test_setting_aside_picks_a_unique_id_that_is_free():
+    entry = _entry([GENSET_BATTERY])
     _register(
-        old_167=GENSET_OLD,
         old_168=GENSET_BATTERY,
         stray_158=GENSET_KEYSWITCH,
-        set_aside_before=GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX,
+        set_aside_before=GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX + "1",
     )
+
+    assert _migrate(entry) is True
+
+    assert _unique_ids() == {
+        "sensor.old_168": GENSET_KEYSWITCH,
+        "sensor.stray_158": GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX + "2",
+        "sensor.set_aside_before": GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX + "1",
+    }
+
+
+def test_a_rename_the_registry_refuses_does_not_stop_the_migration(caplog, monkeypatch):
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+    _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    update = ENTITY_REGISTRY.async_update_entity
+
+    def refuse_old_168(entity_id, *, new_unique_id):
+        if entity_id == "sensor.old_168" and new_unique_id.endswith("spn158"):
+            raise ValueError("refused")
+        update(entity_id, new_unique_id=new_unique_id)
+
+    monkeypatch.setattr(ENTITY_REGISTRY, "async_update_entity", refuse_old_168)
 
     with caplog.at_level(logging.ERROR, logger="custom_components.senquip"):
         assert _migrate(entry) is True
 
-    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY]
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY, GENSET_KEYSWITCH]
     assert entry.minor_version == 2
-    # 168 -> 158 fails (the stray entity cannot be set aside a second time);
-    # 167 -> 168 still goes through, so the selected signal keeps its history
     assert "Could not move sensor.old_168" in caplog.text
+    # 167 -> 168 still goes through: old_168 is in its way and is set aside
     assert _unique_ids() == {
         "sensor.old_167": GENSET_BATTERY,
-        "sensor.old_168": GENSET_BATTERY + SUPERSEDED_UNIQUE_ID_SUFFIX,
-        "sensor.stray_158": GENSET_KEYSWITCH,
-        "sensor.set_aside_before": GENSET_KEYSWITCH + SUPERSEDED_UNIQUE_ID_SUFFIX,
+        "sensor.old_168": GENSET_BATTERY + SUPERSEDED_UNIQUE_ID_SUFFIX + "1",
     }
 
 
@@ -425,3 +463,458 @@ def test_entry_from_a_newer_major_version_is_refused():
 
     assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_OLD]
     assert _unique_ids() == {"sensor.genset": GENSET_OLD}
+
+
+# --- A hard stop during the upgrade -----------------------------------------
+#
+# Home Assistant writes the config entry about a second after it changes and
+# the entity registry about ten seconds after. The renames are saved as a
+# plan first, so a start after a hard stop can finish them.
+
+
+def _lose_registry_changes(**entities: str) -> None:
+    """Put unique IDs back, as if the registry had not been written."""
+    for name, signal_key in entities.items():
+        ENTITY_REGISTRY.entities[f"sensor.{name}"] = ("sensor", "senquip", f"{DEVICE}_{signal_key}")
+
+
+def test_plan_is_saved_and_kept_for_the_run_that_made_it():
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+    _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    hass = _Hass()
+
+    _migrate(entry, hass)
+
+    plan = Store.saved[PLAN_KEY]
+    assert PLAN_KEY == f"senquip.unique_id_moves.{DEVICE}.2"
+    assert plan["entry_id"] == entry.entry_id
+    assert plan["signal_moves"] == [
+        [GENSET_BATTERY, GENSET_KEYSWITCH],
+        [GENSET_OLD, GENSET_BATTERY],
+    ]
+    assert [(step["entity_id"], step["from"], step["unique_id"]) for step in plan["moves"]] == [
+        ("sensor.old_168", f"{DEVICE}_{GENSET_BATTERY}", f"{DEVICE}_{GENSET_KEYSWITCH}"),
+        ("sensor.old_167", f"{DEVICE}_{GENSET_OLD}", f"{DEVICE}_{GENSET_BATTERY}"),
+    ]
+    # Setup in the same run: the registry may not be on disk yet
+    _start(entry, hass)
+    assert PLAN_KEY in Store.saved
+
+
+def test_no_plan_without_registered_sensors():
+    entry = _entry([GENSET_OLD])
+
+    _migrate(entry)
+
+    assert PLAN_KEY not in Store.saved
+
+
+def test_next_start_confirms_the_renames_and_deletes_the_plan():
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+    _migrate(entry)
+
+    _start(entry)
+
+    assert PLAN_KEY not in Store.saved
+    assert _unique_ids() == {"sensor.genset": GENSET_BATTERY}
+
+
+def test_hard_stop_before_the_registry_was_written(caplog):
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+    _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    _migrate(entry)
+    # The entry was written (minor 2, renumbered), the registry was not
+    _lose_registry_changes(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    restarted = _Hass()
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.senquip"):
+        _start(entry, restarted)
+
+    assert _unique_ids() == {
+        "sensor.old_167": GENSET_BATTERY,
+        "sensor.old_168": GENSET_KEYSWITCH,
+    }
+    assert "completed 2 sensor unique ID change(s)" in caplog.text
+    # Kept until a later start finds the registry right, also across a reload
+    _start(entry, restarted)
+    assert PLAN_KEY in Store.saved
+    _start(entry)
+    assert PLAN_KEY not in Store.saved
+    assert _unique_ids() == {
+        "sensor.old_167": GENSET_BATTERY,
+        "sensor.old_168": GENSET_KEYSWITCH,
+    }
+
+
+@pytest.mark.parametrize("registry_was_written", [False, True])
+def test_hard_stop_before_the_entry_was_written(registry_was_written):
+    selected = [GENSET_OLD, GENSET_BATTERY]
+    _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    _migrate(_entry(selected))
+    if not registry_was_written:
+        _lose_registry_changes(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    # The entry on disk is still the old one, so the migration runs again
+    entry = _entry(selected)
+
+    assert _migrate(entry) is True
+
+    # Planning again from the unique IDs would have moved old_167 on to 158
+    assert _unique_ids() == {
+        "sensor.old_167": GENSET_BATTERY,
+        "sensor.old_168": GENSET_KEYSWITCH,
+    }
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY, GENSET_KEYSWITCH]
+    assert entry.minor_version == 2
+
+
+def test_rerun_keeps_the_decision_the_plan_was_made_with(caplog):
+    selected = [GENSET_OLD]
+    _register(genset=GENSET_OLD)
+    _migrate(_entry(selected))
+    # Hard stop before the entry was written; at the next start can1 names a
+    # profile that cannot be loaded, so the port would now be left alone
+    entry = _entry(selected)
+    entry.data[CONF_PORT_CONFIGS] = serialize_port_configs(
+        _port_configs(can1=_j1939("gone.json"), can2=_j1939(MAN_PROFILE))
+    )
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.senquip"):
+        assert _migrate(entry) is True
+
+    # The registry already follows the plan, so the selection must too
+    assert _unique_ids() == {"sensor.genset": GENSET_BATTERY}
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY]
+    assert "were not renumbered" not in caplog.text
+
+
+def test_plan_follows_the_registry_entry_not_the_entity_id():
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+    _migrate(entry)
+    # The user frees the entity ID, then selects the new spn167: a different
+    # registry entry now has the planned entity ID and the old unique ID
+    ENTITY_REGISTRY.entities["sensor.battery"] = ENTITY_REGISTRY.entities.pop("sensor.genset")
+    ENTITY_REGISTRY._ids["sensor.battery"] = ENTITY_REGISTRY._ids.pop("sensor.genset")
+    _register(genset=GENSET_OLD)
+
+    _start(entry)
+
+    assert _unique_ids() == {"sensor.battery": GENSET_BATTERY, "sensor.genset": GENSET_OLD}
+    assert PLAN_KEY not in Store.saved
+
+
+def test_deleted_sensor_is_skipped():
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+    _migrate(entry)
+    ENTITY_REGISTRY.clear()
+
+    _start(entry)
+
+    assert _unique_ids() == {}
+    assert PLAN_KEY not in Store.saved
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "not a plan",
+        {},
+        {"entry_id": "test_entry", "moves": "none"},
+        {"entry_id": "test_entry", "moves": [1, {"id": 3}, {"id": "x", "unique_id": "y"}]},
+    ],
+)
+def test_malformed_plan_is_dropped(stored):
+    entry = _entry([GENSET_BATTERY], minor_version=2)
+    _register(genset=GENSET_BATTERY)
+    Store.saved[PLAN_KEY] = stored
+
+    _start(entry)
+
+    assert _unique_ids() == {"sensor.genset": GENSET_BATTERY}
+    assert PLAN_KEY not in Store.saved
+
+
+def _leftover_plan_of_a_removed_entry() -> None:
+    """The device was upgraded once, then removed and added again on 0.11.0."""
+    first = _entry([GENSET_OLD, GENSET_BATTERY], entry_id="first_entry")
+    _register(first_167=GENSET_OLD, first_168=GENSET_BATTERY)
+    _migrate(first)
+    ENTITY_REGISTRY.clear()
+    _register(new_167=GENSET_OLD, new_168=GENSET_BATTERY)
+
+
+def test_migration_does_not_reuse_the_plan_of_a_removed_entry():
+    _leftover_plan_of_a_removed_entry()
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+
+    assert _migrate(entry) is True
+
+    # The old plan names registry entries that are gone: plan again
+    assert _unique_ids() == {"sensor.new_167": GENSET_BATTERY, "sensor.new_168": GENSET_KEYSWITCH}
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY, GENSET_KEYSWITCH]
+    assert Store.saved[PLAN_KEY]["entry_id"] == entry.entry_id
+
+
+def test_setup_deletes_the_plan_of_a_removed_entry():
+    _leftover_plan_of_a_removed_entry()
+    entry = _entry([GENSET_OLD, GENSET_BATTERY], minor_version=2)
+
+    _start(entry)
+
+    assert _unique_ids() == {"sensor.new_167": GENSET_OLD, "sensor.new_168": GENSET_BATTERY}
+    assert PLAN_KEY not in Store.saved
+
+
+def test_plan_without_signal_moves_is_not_carried_on_with():
+    entry = _entry([GENSET_OLD])
+    # The sensor is on the plan's target, so the plan counts as started and
+    # only the missing signal moves stop the migration carrying on with it
+    _register(genset="elsewhere")
+    registry_id = ENTITY_REGISTRY.async_get("sensor.genset").id
+    Store.saved[PLAN_KEY] = {
+        "entry_id": entry.entry_id,
+        "moves": [
+            {
+                "id": registry_id,
+                "entity_id": "sensor.genset",
+                "from": f"{DEVICE}_{GENSET_OLD}",
+                "unique_id": f"{DEVICE}_elsewhere",
+            }
+        ],
+    }
+
+    assert _migrate(entry) is True
+
+    # Planned afresh: the selection is renumbered (carrying on without signal
+    # moves would have left it), and the plan nothing came of is gone
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY]
+    assert _unique_ids() == {"sensor.genset": "elsewhere"}
+    assert PLAN_KEY not in Store.saved
+
+
+@pytest.mark.parametrize("registry_was_written", [False, True])
+def test_plans_of_two_steps_for_one_sensor_do_not_undo_each_other(
+    monkeypatch, registry_was_written
+):
+    # A later migration step moves the same sensor on; both plans are still stored
+    monkeypatch.setattr(integration, "UNIQUE_ID_MOVE_STEPS", (2, 3))
+    entry = _entry([], minor_version=3)
+    _register(genset=GENSET_KEYSWITCH if registry_was_written else GENSET_OLD)
+    registry_id = ENTITY_REGISTRY.async_get("sensor.genset").id
+
+    def plan(old_key: str, new_key: str) -> dict:
+        return {
+            "entry_id": entry.entry_id,
+            "signal_moves": [[old_key, new_key]],
+            "moves": [
+                {
+                    "id": registry_id,
+                    "entity_id": "sensor.genset",
+                    "from": f"{DEVICE}_{old_key}",
+                    "unique_id": f"{DEVICE}_{new_key}",
+                }
+            ],
+        }
+
+    later_key = unique_id_moves_store_key(DEVICE, 3)
+    Store.saved[PLAN_KEY] = plan(GENSET_OLD, GENSET_BATTERY)
+    Store.saved[later_key] = plan(GENSET_BATTERY, GENSET_KEYSWITCH)
+
+    _start(entry)
+
+    assert _unique_ids() == {"sensor.genset": GENSET_KEYSWITCH}
+    assert (PLAN_KEY in Store.saved, later_key in Store.saved) == (
+        (False, False) if registry_was_written else (True, True)
+    )
+    _start(entry)
+    assert _unique_ids() == {"sensor.genset": GENSET_KEYSWITCH}
+    assert PLAN_KEY not in Store.saved and later_key not in Store.saved
+
+
+def test_migration_stops_when_the_plan_was_not_written(caplog, monkeypatch):
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+
+    async def write_fails(self, data):
+        """Home Assistant logs a failed write and returns."""
+
+    monkeypatch.setattr(Store, "async_save", write_fails)
+
+    with caplog.at_level(logging.ERROR, logger="custom_components.senquip"):
+        assert _migrate(entry) is False
+
+    assert f"could not write .storage/{PLAN_KEY}" in caplog.text
+    assert _unique_ids() == {"sensor.genset": GENSET_OLD}
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_OLD]
+    assert entry.minor_version == 1
+
+
+def test_migration_stops_when_the_write_raises(caplog, monkeypatch):
+    # Newer Home Assistant cores raise from async_save instead of logging
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+
+    async def write_raises(self, data):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Store, "async_save", write_raises)
+
+    with caplog.at_level(logging.ERROR, logger="custom_components.senquip"):
+        assert _migrate(entry) is False
+
+    assert f"could not write .storage/{PLAN_KEY}" in caplog.text
+    assert _unique_ids() == {"sensor.genset": GENSET_OLD}
+    assert entry.minor_version == 1
+
+
+def test_failed_write_is_noticed_when_an_older_plan_is_on_disk(monkeypatch):
+    _leftover_plan_of_a_removed_entry()
+    leftover = Store.saved[PLAN_KEY]
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+
+    async def write_fails(self, data):
+        """Home Assistant logs a failed write and returns; the old file stays."""
+
+    monkeypatch.setattr(Store, "async_save", write_fails)
+
+    assert _migrate(entry) is False
+
+    assert Store.saved[PLAN_KEY] is leftover
+    assert _unique_ids() == {"sensor.new_167": GENSET_OLD, "sensor.new_168": GENSET_BATTERY}
+    assert entry.minor_version == 1
+
+
+def test_untouched_plan_is_dropped_when_the_ports_changed_since():
+    selected = [GENSET_OLD, GENSET_BATTERY]
+    _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    _migrate(_entry(selected))
+    # Hard stop before the entry and the registry were written. Back on
+    # 0.11.0 the MAN profile is put on can1, which keeps its own layout
+    _lose_registry_changes(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+    entry = _entry(selected)
+    entry.data[CONF_PORT_CONFIGS] = serialize_port_configs(
+        _port_configs(can1=_j1939(MAN_PROFILE), can2=_j1939(MAN_PROFILE))
+    )
+
+    assert _migrate(entry) is True
+
+    assert _unique_ids() == {"sensor.old_167": GENSET_OLD, "sensor.old_168": GENSET_BATTERY}
+    assert entry.data[CONF_SELECTED_SIGNALS] == selected
+    assert entry.minor_version == 2
+    # Nothing for a later setup to act on
+    assert PLAN_KEY not in Store.saved
+    _start(entry)
+    assert _unique_ids() == {"sensor.old_167": GENSET_OLD, "sensor.old_168": GENSET_BATTERY}
+
+
+def test_untouched_plan_is_replaced_when_the_sensors_changed_since():
+    selected = [GENSET_OLD]
+    _register(genset=GENSET_OLD)
+    _migrate(_entry(selected))
+    # Hard stop before anything was written; the sensor is then deleted and
+    # created again on 0.11.0, so the plan names a registry entry that is gone
+    ENTITY_REGISTRY.clear()
+    _register(genset_again=GENSET_OLD)
+    entry = _entry(selected)
+
+    assert _migrate(entry) is True
+
+    assert _unique_ids() == {"sensor.genset_again": GENSET_BATTERY}
+    assert entry.data[CONF_SELECTED_SIGNALS] == [GENSET_BATTERY]
+    assert [step["entity_id"] for step in Store.saved[PLAN_KEY]["moves"]] == [
+        "sensor.genset_again"
+    ]
+
+
+def test_carrying_on_repeats_the_warning_about_ports_left_alone(caplog):
+    def entry_with_a_missing_profile() -> ConfigEntry:
+        entry = _entry([GENSET_OLD])
+        entry.data[CONF_PORT_CONFIGS] = serialize_port_configs(
+            _port_configs(can1=_j1939(), can2=_j1939("gone.json"))
+        )
+        return entry
+
+    _register(genset=GENSET_OLD)
+    _migrate(entry_with_a_missing_profile())
+    # The registry was written, the entry was not: the migration carries on
+    entry = entry_with_a_missing_profile()
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.senquip"):
+        assert _migrate(entry) is True
+
+    assert _unique_ids() == {"sensor.genset": GENSET_BATTERY}
+    assert "can2 (profile gone.json could not be loaded)" in caplog.text
+
+
+def test_migration_stops_when_the_plan_cannot_be_read(caplog, monkeypatch):
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+
+    async def read_fails(self):
+        raise OSError("Input/output error")
+
+    monkeypatch.setattr(Store, "async_load", read_fails)
+
+    with caplog.at_level(logging.ERROR, logger="custom_components.senquip"):
+        assert _migrate(entry) is False
+
+    assert f"could not read .storage/{PLAN_KEY}" in caplog.text
+    assert _unique_ids() == {"sensor.genset": GENSET_OLD}
+    assert entry.minor_version == 1
+
+
+def test_refused_rename_is_tried_again_at_later_starts(monkeypatch):
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+    _migrate(entry)
+    # Hard stop: the registry lost the rename, and now refuses it
+    _lose_registry_changes(genset=GENSET_OLD)
+    update = ENTITY_REGISTRY.async_update_entity
+
+    def refuse(entity_id, *, new_unique_id):
+        raise ValueError("refused")
+
+    monkeypatch.setattr(ENTITY_REGISTRY, "async_update_entity", refuse)
+    _start(entry)
+    assert _unique_ids() == {"sensor.genset": GENSET_OLD}
+    assert PLAN_KEY in Store.saved
+
+    monkeypatch.setattr(ENTITY_REGISTRY, "async_update_entity", update)
+    _start(entry)
+    assert _unique_ids() == {"sensor.genset": GENSET_BATTERY}
+
+
+def test_setup_waits_when_a_plan_cannot_be_read(monkeypatch):
+    # Its renames may be missing; sensors must not attach to the old unique IDs
+    entry = _entry([GENSET_BATTERY], minor_version=2)
+
+    async def read_fails(self):
+        raise OSError("Input/output error")
+
+    monkeypatch.setattr(Store, "async_load", read_fails)
+
+    with pytest.raises(ConfigEntryNotReady, match="Input/output error"):
+        asyncio.run(integration.async_setup_entry(_Hass(), entry))
+
+
+def test_plan_survives_json():
+    entry = _entry([GENSET_OLD, GENSET_BATTERY])
+    _register(old_167=GENSET_OLD, old_168=GENSET_BATTERY)
+
+    # The stub Store keeps what JSON gives back; the migration compares that
+    # with what it saved, so a value JSON changes would stop every upgrade
+    assert _migrate(entry) is True
+    assert isinstance(Store.saved[PLAN_KEY]["signal_moves"][0], list)
+
+
+def test_removing_the_entry_deletes_the_plan():
+    entry = _entry([GENSET_OLD])
+    _register(genset=GENSET_OLD)
+    hass = _Hass()
+    _migrate(entry, hass)
+
+    asyncio.run(async_remove_entry(hass, entry))
+
+    assert PLAN_KEY not in Store.saved

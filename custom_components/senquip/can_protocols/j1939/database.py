@@ -793,11 +793,13 @@ SPN_DATABASE: dict[int, SPNDefinition] = {
         max_value=4211081215000,
     ),
     # ===== PGN 65257 - LFC =====
+    # J1939-71 layout: bytes 1-4 SPN 182 (trip), bytes 5-8 SPN 250 (total).
+    # Up to 0.11.1 the two were the wrong way round
     250: SPNDefinition(
         spn=250,
         name="Engine Total Fuel Used",
         pgn=65257,
-        start_byte=1,
+        start_byte=5,
         start_bit=1,
         bit_length=32,
         resolution=0.5,
@@ -810,7 +812,7 @@ SPN_DATABASE: dict[int, SPNDefinition] = {
         spn=182,
         name="Engine Trip Fuel",
         pgn=65257,
-        start_byte=5,
+        start_byte=1,
         start_bit=1,
         bit_length=32,
         resolution=0.5,
@@ -925,11 +927,13 @@ SPN_DATABASE: dict[int, SPNDefinition] = {
         min_value=0,
         max_value=23,
     ),
+    # J1939-71 layout: byte 4 SPN 963 (month), byte 5 SPN 962 (day). Up to
+    # 0.11.1 the two were the wrong way round
     962: SPNDefinition(
         spn=962,
         name="Day",
         pgn=65254,
-        start_byte=4,
+        start_byte=5,
         start_bit=1,
         bit_length=8,
         resolution=0.25,
@@ -942,7 +946,7 @@ SPN_DATABASE: dict[int, SPNDefinition] = {
         spn=963,
         name="Month",
         pgn=65254,
-        start_byte=5,
+        start_byte=4,
         start_bit=1,
         bit_length=8,
         resolution=1,

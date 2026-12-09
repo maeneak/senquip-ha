@@ -6,8 +6,9 @@ Only stubs the modules/classes/constants actually imported by the integration co
 from __future__ import annotations
 
 import enum
+import json
 from dataclasses import dataclass
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 
@@ -152,10 +153,40 @@ def device_registry_async_get(hass):
 
 
 class EntityRegistry:
-    """Stub entity registry; ``entities`` maps entity id to (domain, platform, unique id)."""
+    """Stub entity registry; ``entities`` maps entity id to (domain, platform, unique id).
+
+    Like Home Assistant's, each entry also has a permanent ``id`` that
+    ``async_get`` accepts in place of the entity id.
+    """
 
     def __init__(self):
         self.entities = {}
+        self._ids = {}
+        self._next_id = 1
+
+    def clear(self):
+        self.entities.clear()
+        self._ids.clear()
+
+    def async_get(self, entity_id_or_uuid):
+        entity_id = entity_id_or_uuid
+        if entity_id not in self.entities:
+            entity_id = next(
+                (key for key, value in self._ids.items() if value == entity_id_or_uuid), None
+            )
+            if entity_id not in self.entities:
+                return None
+        domain, platform, unique_id = self.entities[entity_id]
+        if entity_id not in self._ids:
+            self._ids[entity_id] = f"registry-id-{self._next_id}"
+            self._next_id += 1
+        return SimpleNamespace(
+            id=self._ids[entity_id],
+            entity_id=entity_id,
+            domain=domain,
+            platform=platform,
+            unique_id=unique_id,
+        )
 
     def async_get_entity_id(self, domain, platform, unique_id):
         for entity_id, key in self.entities.items():
@@ -228,8 +259,16 @@ class ExtraStoredData:
 # homeassistant.helpers.storage
 # ---------------------------------------------------------------------------
 
+class ConfigEntryNotReady(Exception):
+    """Stub of homeassistant.exceptions.ConfigEntryNotReady."""
+
+
 class Store:
-    """In-memory stand-in for HA's Store. ``Store.saved`` is shared across instances."""
+    """In-memory stand-in for HA's Store. ``Store.saved`` is shared across instances.
+
+    Like the real one, what is loaded has been through JSON: tuples come back
+    as lists, and data that JSON cannot hold fails the save.
+    """
 
     saved: dict[str, Any] = {}
 
@@ -251,12 +290,12 @@ class Store:
     def flush(self):
         """Run a pending delayed save, as HA's timer would."""
         if self._pending is not None:
-            Store.saved[self.key] = self._pending()
+            Store.saved[self.key] = json.loads(json.dumps(self._pending()))
             self._pending = None
 
     async def async_save(self, data):
         self._pending = None
-        Store.saved[self.key] = data
+        Store.saved[self.key] = json.loads(json.dumps(data))
 
     async def async_remove(self):
         Store.saved.pop(self.key, None)
