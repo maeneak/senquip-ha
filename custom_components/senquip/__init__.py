@@ -50,11 +50,12 @@ from .fault_history import (
     legacy_fault_history_store_key,
 )
 from .migrations import (
+    UNIQUE_ID_MOVE_STEPS,
     UNIQUE_ID_MOVES_STORE_VERSION,
     apply_unique_id_moves,
     plan_unique_id_moves,
     remap_signal_keys,
-    stored_signal_moves,
+    resumable_plan,
     stored_unique_id_moves,
     unique_id_moves_store_key,
     vep1_signal_moves,
@@ -506,58 +507,83 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "Senquip entry %s was saved by a newer version of the integration", entry.title
         )
         return False
-    if entry.minor_version < 2:
-        await _async_renumber_vep1_signals(hass, entry)
+    if entry.minor_version < 2 and not await _async_renumber_vep1_signals(hass, entry):
+        return False
     return True
 
 
-def _unique_id_moves_store(hass: HomeAssistant, device_id: str) -> Store:
+def _unique_id_moves_store(hass: HomeAssistant, device_id: str, minor_version: int) -> Store:
     return Store(
         hass,
         UNIQUE_ID_MOVES_STORE_VERSION,
-        unique_id_moves_store_key(device_id),
+        unique_id_moves_store_key(device_id, minor_version),
         atomic_writes=True,
     )
 
 
-async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Move signals of the old built-in VEP1 table to their J1939-71 SPNs.
 
     A sensor's unique ID is built from its signal key, so the registry entry
     is renamed with it: the entity keeps its entity ID, and so its history.
+    Returns False, with nothing changed, when the plan of the renames cannot
+    be read or written (see migrations.py); the migration then runs again at
+    the next start.
     """
-    available_profiles = await hass.async_add_executor_job(
-        discover_profiles, Path(__file__).parent / CAN_PROFILE_DIR
-    )
-    moves, undecided = vep1_signal_moves(
-        deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS)), available_profiles
-    )
-    for port in undecided:
-        _LOGGER.warning(
-            "Senquip %s: Vehicle Electrical Power (PGN 65271) signals on %s were not "
-            "renumbered for 0.11.1. If they read wrong, select them again in Configure",
-            entry.title,
-            port,
-        )
-
     device_id = entry.data.get(CONF_DEVICE_ID)
     registry = er.async_get(hass)
-    store = _unique_id_moves_store(hass, device_id)
-    # A plan already stored for this step is from a run that stopped before
-    # the entry was saved. Reuse it: the registry may hold its renames, and
-    # planning again from the unique IDs would then move a sensor twice. The
-    # selection follows the signal moves that plan was made for
-    stored = await store.async_load()
-    plan = stored_unique_id_moves(stored, minor_version=2)
-    if plan:
-        moves = stored_signal_moves(stored) or moves
+    store = _unique_id_moves_store(hass, device_id, 2)
+    try:
+        stored = await store.async_load()
+    except Exception:  # noqa: BLE001 - any unreadable file gets the same answer
+        _LOGGER.exception(
+            "Senquip %s: could not read .storage/%s, so its sensors were not moved to the "
+            "0.11.1 signal numbers. Repair or delete the file and restart Home Assistant",
+            entry.title,
+            store.key,
+        )
+        return False
+
+    resumed = resumable_plan(stored, entry.entry_id)
+    if resumed is not None:
+        # An earlier run of this step stopped before the entry was saved.
+        # Carry on with its decisions: the registry may already hold the
+        # renames, and planning again from the unique IDs would then move a
+        # sensor twice
+        moves, plan = resumed
     else:
+        available_profiles = await hass.async_add_executor_job(
+            discover_profiles, Path(__file__).parent / CAN_PROFILE_DIR
+        )
+        moves, undecided = vep1_signal_moves(
+            deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS)), available_profiles
+        )
+        for port in undecided:
+            _LOGGER.warning(
+                "Senquip %s: Vehicle Electrical Power (PGN 65271) signals on %s were not "
+                "renumbered for 0.11.1. If they read wrong, select them again in Configure",
+                entry.title,
+                port,
+            )
         plan = plan_unique_id_moves(registry, device_id, moves)
         if plan:
-            # Saved before anything changes (see migrations.py)
             await store.async_save(
-                {"minor_version": 2, "signal_moves": [list(move) for move in moves], "moves": plan}
+                {
+                    "entry_id": entry.entry_id,
+                    "signal_moves": [list(move) for move in moves],
+                    "moves": plan,
+                }
             )
+            # Home Assistant only logs a write that fails. Read the plan back
+            # (a new Store reads the file) before anything is changed
+            if await _unique_id_moves_store(hass, device_id, 2).async_load() is None:
+                _LOGGER.error(
+                    "Senquip %s: could not write .storage/%s, so its sensors were not moved "
+                    "to the 0.11.1 signal numbers. This is tried again at the next start",
+                    entry.title,
+                    store.key,
+                )
+                return False
     if plan:
         apply_unique_id_moves(registry, plan)
         hass.data.setdefault(DATA_UNIQUE_IDS_MOVED, set()).add(entry.entry_id)
@@ -570,34 +596,40 @@ async def _async_renumber_vep1_signals(hass: HomeAssistant, entry: ConfigEntry) 
     hass.config_entries.async_update_entry(
         entry, data=new_data, version=CONFIG_ENTRY_VERSION, minor_version=2
     )
+    return True
 
 
 async def _async_finish_unique_id_moves(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Complete or confirm the unique ID moves a migration planned.
+    """Complete or confirm the unique ID moves that migrations planned.
 
-    Runs at every setup. A stored plan whose renames are missing from the
-    registry means Home Assistant stopped before the registry was written:
+    Runs at every setup. A stored plan with renames missing from the registry
+    means an earlier start did not get them written, usually a hard stop:
     they are made again and the plan is kept. A plan with nothing left to do
-    is deleted, but not in the run that made the changes, since the registry
-    may still be unwritten.
+    is deleted, but not in the run that changed the registry, which may still
+    be unwritten.
     """
     if entry.entry_id in hass.data.get(DATA_UNIQUE_IDS_MOVED, ()):
         return
     device_id = entry.data.get(CONF_DEVICE_ID)
     if not device_id:
         return
-    store = _unique_id_moves_store(hass, device_id)
-    stored = await store.async_load()
-    if stored is None:
-        return
-    if apply_unique_id_moves(er.async_get(hass), stored_unique_id_moves(stored)):
+    registry = er.async_get(hass)
+    for minor_version in UNIQUE_ID_MOVE_STEPS:
+        store = _unique_id_moves_store(hass, device_id, minor_version)
+        stored = await store.async_load()
+        if stored is None:
+            continue
+        changed = apply_unique_id_moves(registry, stored_unique_id_moves(stored, entry.entry_id))
+        if not changed:
+            await store.async_remove()
+            continue
         _LOGGER.warning(
-            "Senquip %s: finished renaming sensors after an unclean stop during an upgrade",
+            "Senquip %s: completed %d sensor unique ID change(s) of an upgrade that an "
+            "earlier start left unfinished",
             entry.title,
+            changed,
         )
         hass.data.setdefault(DATA_UNIQUE_IDS_MOVED, set()).add(entry.entry_id)
-        return
-    await store.async_remove()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -651,7 +683,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     device_id = entry.data.get(CONF_DEVICE_ID)
     if not device_id:
         return
-    await _unique_id_moves_store(hass, device_id).async_remove()
+    for minor_version in UNIQUE_ID_MOVE_STEPS:
+        await _unique_id_moves_store(hass, device_id, minor_version).async_remove()
     await Store(
         hass, CAN_CATALOGUE_STORE_VERSION, can_catalogue_store_key(device_id), atomic_writes=True
     ).async_remove()

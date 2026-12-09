@@ -6,6 +6,7 @@ entry and storage writes live in ``__init__.py``.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from typing import Any, Mapping
 
@@ -25,9 +26,9 @@ VEP1_PGN = 65271
 # before something moves onto it
 VEP1_SPN_MOVES: tuple[tuple[int, int], ...] = ((168, 158), (167, 168))
 
-# Appended to the unique ID of an entity that sat on a moved signal's new
-# unique ID, to set it aside
-SUPERSEDED_UNIQUE_ID_SUFFIX = ".superseded_0_11_1"
+# Appended, with a number, to the unique ID of an entity that sat on a moved
+# signal's new unique ID, to set it aside
+SUPERSEDED_UNIQUE_ID_SUFFIX = ".superseded_"
 
 
 def vep1_signal_moves(
@@ -103,15 +104,19 @@ def remap_signal_keys(selected: list[str], moves: list[tuple[str, str]]) -> list
 # Home Assistant writes the config entry about a second after it changes and
 # the entity registry about ten seconds after. A hard stop in between would
 # leave the renumbered selection with the old unique IDs: the sensors would
-# come back as new entities, without their history. So the renames are saved
-# as a plan first, at once, and a later start finishes or confirms them.
+# come back as new entities, without their history. So a migration step saves
+# its renames as a plan first, at once, and a later start finishes or confirms
+# them. Each step has its own plan file.
 
 UNIQUE_ID_MOVES_STORE_VERSION = 1
 
+# Config entry minor versions whose migration renames unique IDs, oldest first
+UNIQUE_ID_MOVE_STEPS: tuple[int, ...] = (2,)
 
-def unique_id_moves_store_key(device_id: str) -> str:
-    """Storage key of a device's planned unique ID moves."""
-    return f"{DOMAIN}.unique_id_moves.{device_id}"
+
+def unique_id_moves_store_key(device_id: str, minor_version: int) -> str:
+    """Storage key of the unique ID moves one migration step planned for a device."""
+    return f"{DOMAIN}.unique_id_moves.{device_id}.{minor_version}"
 
 
 def plan_unique_id_moves(
@@ -122,32 +127,34 @@ def plan_unique_id_moves(
     A step names its registry entry by the entry's permanent ``id``, not by
     unique ID or entity ID: both can change, and in a chain (168 -> 158,
     167 -> 168) a unique ID names a different entity once the first step is
-    done. That makes a plan safe to apply more than once.
+    done. ``from`` is the unique ID the entry has now; a step only applies
+    while the entry still has it, so a plan can be applied again and plans of
+    several migration steps do not undo each other.
     """
     plan: list[dict[str, str]] = []
     for old_key, new_key in moves:
-        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{device_id}_{old_key}")
+        old_unique_id = f"{device_id}_{old_key}"
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, old_unique_id)
         if entity_id is None:
             continue
         plan.append(
             {
                 "id": registry.async_get(entity_id).id,
                 "entity_id": entity_id,
+                "from": old_unique_id,
                 "unique_id": f"{device_id}_{new_key}",
             }
         )
     return plan
 
 
-def stored_unique_id_moves(stored: Any, minor_version: int | None = None) -> list[dict[str, str]]:
-    """Return the usable steps of a stored plan; anything malformed is dropped.
+def stored_unique_id_moves(stored: Any, entry_id: str) -> list[dict[str, str]]:
+    """Return the usable steps of a stored plan made for this config entry.
 
-    With *minor_version*, a plan written by another migration step is not
-    returned.
+    A plan of another entry is left over from a device that was removed and
+    added again; its registry entries are gone. Anything malformed is dropped.
     """
-    if not isinstance(stored, dict):
-        return []
-    if minor_version is not None and stored.get("minor_version") != minor_version:
+    if not isinstance(stored, dict) or stored.get("entry_id") != entry_id:
         return []
     moves = stored.get("moves")
     if not isinstance(moves, list):
@@ -156,18 +163,26 @@ def stored_unique_id_moves(stored: Any, minor_version: int | None = None) -> lis
         step
         for step in moves
         if isinstance(step, dict)
-        and isinstance(step.get("id"), str)
-        and isinstance(step.get("unique_id"), str)
+        and all(isinstance(step.get(field), str) for field in ("id", "from", "unique_id"))
     ]
 
 
-def stored_signal_moves(stored: Any) -> list[tuple[str, str]] | None:
-    """Return the signal moves a stored plan was made for, or None if unusable."""
-    moves = stored.get("signal_moves") if isinstance(stored, dict) else None
-    if not isinstance(moves, list):
+def resumable_plan(
+    stored: Any, entry_id: str
+) -> tuple[list[tuple[str, str]], list[dict[str, str]]] | None:
+    """Return ``(signal_moves, plan)`` of a stored plan a migration can carry on with.
+
+    None unless the plan was made for this entry and is complete: the
+    selection has to follow the same signal moves as the registry.
+    """
+    plan = stored_unique_id_moves(stored, entry_id)
+    if not plan or len(plan) != len(stored["moves"]):
+        return None
+    signal_moves = stored.get("signal_moves")
+    if not isinstance(signal_moves, list):
         return None
     pairs: list[tuple[str, str]] = []
-    for move in moves:
+    for move in signal_moves:
         if (
             not isinstance(move, (list, tuple))
             or len(move) != 2
@@ -175,21 +190,31 @@ def stored_signal_moves(stored: Any) -> list[tuple[str, str]] | None:
         ):
             return None
         pairs.append((move[0], move[1]))
-    return pairs
+    return pairs, plan
+
+
+def _unused_unique_id(registry: Any, domain: str, platform: str, unique_id: str) -> str:
+    """Return a unique ID nothing uses, to set aside the entity on *unique_id*."""
+    for number in itertools.count(1):
+        candidate = f"{unique_id}{SUPERSEDED_UNIQUE_ID_SUFFIX}{number}"
+        if registry.async_get_entity_id(domain, platform, candidate) is None:
+            return candidate
+    raise AssertionError("unreachable")
 
 
 def apply_unique_id_moves(registry: Any, plan: list[dict[str, str]]) -> int:
     """Give each planned registry entry its new unique ID; return how many changed.
 
-    Steps already done, and entries deleted since, are skipped. A rename the
-    registry refuses is logged and the rest still run.
+    A step is skipped when its entry was deleted or no longer has the unique
+    ID the step starts from (already moved, moved on by a later migration, or
+    set aside). A rename the registry refuses is logged and the rest still run.
     """
     changed = 0
     for step in plan:
         entry = registry.async_get(step["id"])
-        new_unique_id = step["unique_id"]
-        if entry is None or entry.unique_id == new_unique_id:
+        if entry is None or entry.unique_id != step["from"]:
             continue
+        new_unique_id = step["unique_id"]
         try:
             in_the_way = registry.async_get_entity_id(entry.domain, entry.platform, new_unique_id)
             if in_the_way is not None:
@@ -197,7 +222,10 @@ def apply_unique_id_moves(registry: Any, plan: list[dict[str, str]]) -> int:
                 # on this port before, or no longer reads the same bytes. Set
                 # it aside so the moved signal's history stays in one entity
                 registry.async_update_entity(
-                    in_the_way, new_unique_id=f"{new_unique_id}{SUPERSEDED_UNIQUE_ID_SUFFIX}"
+                    in_the_way,
+                    new_unique_id=_unused_unique_id(
+                        registry, entry.domain, entry.platform, new_unique_id
+                    ),
                 )
                 _LOGGER.warning(
                     "%s held the unique ID %s and was set aside for %s; it can be deleted",
