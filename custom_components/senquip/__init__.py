@@ -252,11 +252,10 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._can_port_available.get(port_id, True)
 
     async def async_subscribe(self) -> None:
-        """Subscribe to the device's MQTT topic."""
-        if not await mqtt.async_wait_for_mqtt_client(self.hass):
-            _LOGGER.error("MQTT client not available")
-            return
+        """Subscribe to the device's MQTT topic.
 
+        The caller has waited for the MQTT client (see async_setup_entry).
+        """
         self._unsubscribe = await mqtt.async_subscribe(
             self.hass,
             self._entry.data[CONF_MQTT_TOPIC],
@@ -666,6 +665,12 @@ async def _async_finish_unique_id_moves(hass: HomeAssistant, entry: ConfigEntry)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Senquip Telemetry from a config entry."""
+    # Checked before anything is built or loaded, so the retries cost nothing
+    # and leave nothing behind. Loading without a subscription left every
+    # sensor unavailable until a manual reload
+    if not await mqtt.async_wait_for_mqtt_client(hass):
+        raise ConfigEntryNotReady("MQTT client not available")
+
     try:
         await _async_finish_unique_id_moves(hass, entry)
     except Exception as err:  # noqa: BLE001 - any unreadable plan gets the same answer
@@ -688,23 +693,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator = SenquipDataCoordinator(hass, entry, available_profiles)
     await coordinator.async_load_can_catalogue()
-    await coordinator.async_subscribe()
-
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await coordinator.async_subscribe()
+        hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        # Home Assistant does not unload an entry that failed to set up, so
+        # nothing else would stop this coordinator
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        await _async_stop_coordinator(coordinator)
+        raise
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a Senquip config entry."""
-    coordinator: SenquipDataCoordinator = hass.data[DOMAIN][entry.entry_id]
+async def _async_stop_coordinator(coordinator: SenquipDataCoordinator) -> None:
+    """Unsubscribe a coordinator and leave it nothing to write later."""
     await coordinator.async_unsubscribe()
     # Write now: a delayed save left pending would land after the reloaded
     # coordinator's saves, or after the store is deleted on removal
     try:
         await coordinator.async_save_can_catalogue()
-    except Exception:  # noqa: BLE001 - unloading must not fail on the history
+    except Exception:  # noqa: BLE001 - stopping must not fail on the history
         _LOGGER.exception("Could not save CAN frame history")
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload a Senquip config entry."""
+    coordinator: SenquipDataCoordinator = hass.data[DOMAIN][entry.entry_id]
+    await _async_stop_coordinator(coordinator)
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:

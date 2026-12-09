@@ -893,7 +893,11 @@ def test_setup_waits_when_a_plan_cannot_be_read(monkeypatch):
     async def read_fails(self):
         raise OSError("Input/output error")
 
+    async def mqtt_is_available(hass) -> bool:
+        return True
+
     monkeypatch.setattr(Store, "async_load", read_fails)
+    monkeypatch.setattr(integration.mqtt, "async_wait_for_mqtt_client", mqtt_is_available)
 
     with pytest.raises(ConfigEntryNotReady, match="Input/output error"):
         asyncio.run(integration.async_setup_entry(_Hass(), entry))
