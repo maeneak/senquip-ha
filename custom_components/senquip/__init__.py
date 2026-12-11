@@ -45,6 +45,7 @@ from .const import (
     SensorStateClass,
     deserialize_port_configs,
 )
+from .device import async_register_base_device
 from .fault_history import (
     FAULT_HISTORY_STORE_VERSION,
     fault_history_store_key,
@@ -89,6 +90,10 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._selected: set[str] = set(entry.data[CONF_SELECTED_SIGNALS])
         self._port_configs = deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS))
         self._available_profiles = available_profiles
+        # Device registry ID of the Senquip itself, which the port sub-devices
+        # link to. Set by async_setup_entry before it loads the platforms;
+        # None if the registry refused the device
+        self.base_device_registry_id: str | None = None
 
         self._can_runtime: dict[str, tuple[Any, Any]] = {}
         self._can_port_available: dict[str, bool] = {}
@@ -695,6 +700,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_load_can_catalogue()
     try:
         await coordinator.async_subscribe()
+        # Once, and before the platforms: a port sub-device can only link to a
+        # device the registry already has
+        coordinator.base_device_registry_id = async_register_base_device(hass, entry)
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:

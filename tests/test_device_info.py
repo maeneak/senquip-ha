@@ -9,14 +9,17 @@ added ("Error adding entity None for domain sensor with platform senquip").
 
 import asyncio
 from dataclasses import KW_ONLY, dataclass
+from types import SimpleNamespace
 from typing import TypedDict
 
 import pytest
 
+import custom_components.senquip as integration
 from custom_components.senquip import binary_sensor, device, sensor
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
+    CONF_MQTT_TOPIC,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
     DOMAIN,
@@ -41,14 +44,27 @@ class _TypedDictBefore2026_8(TypedDict, total=False):
     via_device: tuple
 
 
-class _TypedDictFrom2026_8(TypedDict, total=False):
-    """DeviceInfo of 2026.8 to 2026.10: both keys, `via_device` deprecated."""
+class _TypedDictOf2026_8(TypedDict, total=False):
+    """DeviceInfo of 2026.8: both keys, `via_device` deprecated."""
 
     identifiers: set
     name: str
     manufacturer: str
     model: str
     via_device: tuple
+    via_device_id: str
+
+
+class _TypedDictFrom2026_9(TypedDict, total=False):
+    """DeviceInfo of 2026.9 and 2026.10: `via_device` is no longer a key.
+
+    It is still taken when passed, and is what gets an entity refused.
+    """
+
+    identifiers: set
+    name: str
+    manufacturer: str
+    model: str
     via_device_id: str
 
 
@@ -74,15 +90,30 @@ def _field(info, name):
 
 
 @pytest.fixture(autouse=True)
-def _clean():
-    DEVICE_REGISTRY.clear()
+def _empty_storage():
     Store.saved.clear()
     yield
-    DEVICE_REGISTRY.clear()
     Store.saved.clear()
 
 
-@pytest.fixture(params=[_TypedDictFrom2026_8, _DataclassFrom2026_11], ids=["2026.8", "2026.11"])
+@pytest.fixture(autouse=True)
+def _mqtt_client(monkeypatch):
+    """An MQTT client that is there and takes the subscription."""
+
+    async def wait_for_client(hass) -> bool:
+        return True
+
+    async def subscribe(hass, topic, callback, qos=0):
+        return lambda: None
+
+    monkeypatch.setattr(integration.mqtt, "async_wait_for_mqtt_client", wait_for_client)
+    monkeypatch.setattr(integration.mqtt, "async_subscribe", subscribe)
+
+
+@pytest.fixture(
+    params=[_TypedDictOf2026_8, _TypedDictFrom2026_9, _DataclassFrom2026_11],
+    ids=["2026.8", "2026.9", "2026.11"],
+)
 def with_via_device_id(request, monkeypatch):
     """A Home Assistant whose DeviceInfo takes `via_device_id`."""
     monkeypatch.setattr(device, "DeviceInfo", request.param)
@@ -147,33 +178,41 @@ class TestDeviceOfASignal:
         assert ("via_device" in info) == (identifier != DEVICE)
 
 
+PLATFORM_MODULES = {"sensor": sensor, "binary_sensor": binary_sensor}
+
+
 class _Hass:
-    def __init__(self, coordinator) -> None:
-        self.data = {DOMAIN: {"test_entry": coordinator}}
+    """Loads the platforms where Home Assistant does: from `async_setup_entry`."""
 
+    def __init__(self) -> None:
+        self.data = {}
+        self.added: dict[str, list] = {}
+        self.config_entries = SimpleNamespace(
+            async_forward_entry_setups=self._forward, async_update_entry=lambda *a, **k: True
+        )
 
-class _Coordinator:
-    """Both CAN ports are J1939, as on the vessel."""
+    async def async_add_executor_job(self, func, *args):
+        return func(*args)
 
-    hass = None
-    data = None
+    async def _forward(self, entry, platforms) -> None:
+        for name in platforms:
+            await PLATFORM_MODULES[name].async_setup_entry(
+                self, entry, self.added.setdefault(name, []).extend
+            )
 
-    def get_can_runtime(self, port_id):
-        from custom_components.senquip.can_protocols.j1939.protocol import J1939CANProtocol
-
-        protocol = J1939CANProtocol()
-        return protocol, protocol.build_decoder([])[0]
-
-    def get_dm1_reports(self, port_id):
-        return []
+    @property
+    def entities(self) -> list:
+        return self.added["sensor"] + self.added["binary_sensor"]
 
 
 def _entry() -> ConfigEntry:
+    """Both CAN ports are J1939 with DM1 selected, so each has a fault history sensor."""
     ports = build_default_port_configs({"internal": True, "can1": True, "can2": True})
     return ConfigEntry(
         data={
             CONF_DEVICE_ID: DEVICE,
             CONF_DEVICE_NAME: NAME,
+            CONF_MQTT_TOPIC: "senquip/quad/stbd/json",
             CONF_SELECTED_SIGNALS: [
                 "can.can1.j1939.spn190",
                 "can.can1.j1939.dm1.active_fault",
@@ -186,10 +225,11 @@ def _entry() -> ConfigEntry:
     )
 
 
-def _set_up(platform) -> list:
-    added: list = []
-    asyncio.run(platform.async_setup_entry(_Hass(_Coordinator()), _entry(), added.extend))
-    return added
+def _set_up(hass: _Hass | None = None) -> _Hass:
+    """Set the entry up as Home Assistant does, platforms included."""
+    hass = hass or _Hass()
+    assert asyncio.run(integration.async_setup_entry(hass, _entry())) is True
+    return hass
 
 
 def _is_port_device(info) -> bool:
@@ -208,24 +248,50 @@ class TestRegisteringTheSenquip:
             "QUAD-C2",
         )
 
-    def test_both_platforms_get_the_same_device(self):
+    def test_registering_again_gives_the_same_device(self):
         assert device.async_register_base_device(None, _entry()) == (
             device.async_register_base_device(None, _entry())
         )
         assert len(DEVICE_REGISTRY.devices) == 1
 
-    def test_a_refusing_registry_does_not_stop_the_platform(self, monkeypatch, caplog):
+    def test_setup_registers_it_once_before_the_platforms(self):
+        """`via_device_id` must name a device that is already in the registry."""
+        hass = _Hass()
+        seen = []
+        forward = hass.config_entries.async_forward_entry_setups
+
+        async def look_then_forward(entry, platforms) -> None:
+            coordinator = hass.data[DOMAIN][entry.entry_id]
+            seen.append((dict(DEVICE_REGISTRY.devices), coordinator.base_device_registry_id))
+            await forward(entry, platforms)
+
+        hass.config_entries.async_forward_entry_setups = look_then_forward
+        _set_up(hass)
+
+        [(devices, registry_id)] = seen
+        assert list(devices) == [registry_id]
+        assert devices[registry_id].identifiers == {(DOMAIN, DEVICE)}
+        assert list(DEVICE_REGISTRY.devices) == [registry_id]
+
+    def test_a_refusing_registry_costs_the_link_and_no_entity(
+        self, with_via_device_id, monkeypatch, caplog
+    ):
         def refuse(**kwargs):
             raise TypeError("async_get_or_create() got unexpected keyword arguments")
 
         monkeypatch.setattr(DEVICE_REGISTRY, "async_get_or_create", refuse)
-        assert device.async_register_base_device(None, _entry()) is None
-        assert "Could not register the Senquip" in caplog.text
-        assert len(_set_up(sensor)) == 7
+        hass = _set_up()
+
+        assert caplog.text.count("Could not register the Senquip") == 1
+        assert hass.data[DOMAIN]["test_entry"].base_device_registry_id is None
+        assert (len(hass.added["sensor"]), len(hass.added["binary_sensor"])) == (7, 5)
+        for entity in hass.entities:
+            assert _field(entity._attr_device_info, "via_device_id") is None
+            assert _field(entity._attr_device_info, "via_device") is None
 
 
 class TestPlatformEntities:
-    @pytest.mark.parametrize("platform, count", [(sensor, 7), (binary_sensor, 5)])
+    @pytest.mark.parametrize("platform, count", [("sensor", 7), ("binary_sensor", 5)])
     def test_no_entity_passes_the_deprecated_link(self, with_via_device_id, platform, count):
         """Each one links to the registered Senquip by its registry ID.
 
@@ -233,7 +299,7 @@ class TestPlatformEntities:
         once the platform has waited, which the first fault history sensor
         does when it reads its log.
         """
-        entities = _set_up(platform)
+        entities = _set_up().added[platform]
         assert len(entities) == count
         [registry_id] = DEVICE_REGISTRY.devices
         for entity in entities:
@@ -244,7 +310,9 @@ class TestPlatformEntities:
             )
 
     def test_both_fault_history_sensors_are_linked(self, with_via_device_id):
-        histories = [e for e in _set_up(sensor) if isinstance(e, SenquipDM1FaultHistorySensor)]
+        histories = [
+            e for e in _set_up().added["sensor"] if isinstance(e, SenquipDM1FaultHistorySensor)
+        ]
         assert [_field(e._attr_device_info, "identifiers") for e in histories] == [
             {(DOMAIN, f"{DEVICE}_can1")},
             {(DOMAIN, f"{DEVICE}_can2")},
@@ -253,14 +321,8 @@ class TestPlatformEntities:
             DEVICE_REGISTRY.devices
         )
 
-    def test_the_senquip_is_registered_before_any_entity_is_built(self, with_via_device_id):
-        """`via_device_id` must name a device that is already in the registry."""
-        _set_up(binary_sensor)
-        [registered] = DEVICE_REGISTRY.devices.values()
-        assert registered.identifiers == {(DOMAIN, DEVICE)}
-
     def test_old_home_assistant_keeps_the_identifier_link(self):
-        for entity in _set_up(sensor) + _set_up(binary_sensor):
+        for entity in _set_up().entities:
             info = entity._attr_device_info
             assert "via_device_id" not in info
             assert info.get("via_device") == ((DOMAIN, DEVICE) if _is_port_device(info) else None)

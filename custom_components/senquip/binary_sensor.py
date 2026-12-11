@@ -25,7 +25,7 @@ from .const import (
     DOMAIN,
     deserialize_port_configs,
 )
-from .device import async_register_base_device, base_device_info, port_device_info
+from .device import base_device_info, port_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ async def async_setup_entry(
     device_id: str = entry.data[CONF_DEVICE_ID]
     device_name: str = entry.data[CONF_DEVICE_NAME]
     port_configs = deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS))
-    via_device_id = async_register_base_device(hass, entry)
+    via_device_id = coordinator.base_device_registry_id
 
     entities: list[BinarySensorEntity] = [
         SenquipDeviceConnectivitySensor(coordinator, device_id, device_name),

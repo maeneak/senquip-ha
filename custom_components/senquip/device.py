@@ -44,10 +44,10 @@ def _device_info_accepts(field_name: str) -> bool:
 def async_register_base_device(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
     """Register the Senquip itself and return its device registry ID.
 
-    Each platform calls this before it builds entities: a port sub-device can
-    only be linked to a device that is already registered, and the platforms
-    are set up in no fixed order. Returns None if the registry refuses, which
-    leaves the sub-devices unlinked but every entity working.
+    `async_setup_entry` calls this once, before it loads the platforms: a
+    port sub-device can only be linked to a device that is already registered,
+    and the platforms are set up in no fixed order. Returns None if the
+    registry refuses, which costs the link at most and no entity.
     """
     try:
         device = dr.async_get(hass).async_get_or_create(
@@ -59,7 +59,8 @@ def async_register_base_device(hass: HomeAssistant, entry: ConfigEntry) -> str |
         )
     except Exception:  # noqa: BLE001 - a missing link must not cost the sensors
         _LOGGER.exception(
-            "Could not register the Senquip %s as a device; its CAN ports are not shown under it",
+            "Could not register the Senquip %s as a device; "
+            "its port sub-devices may not be shown under it",
             entry.title,
         )
         return None
@@ -96,7 +97,8 @@ def port_device_info(
 ) -> DeviceInfo:
     """Return DeviceInfo for a port sub-device.
 
-    ``via_device_id`` is the registry ID from ``async_register_base_device``.
+    ``via_device_id`` is the registry ID from ``async_register_base_device``,
+    which the coordinator keeps as ``base_device_registry_id``.
     """
     return DeviceInfo(
         identifiers={(DOMAIN, f"{device_id}_{port_id}")},

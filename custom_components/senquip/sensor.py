@@ -30,7 +30,7 @@ from .const import (
     KNOWN_INTERNAL_SENSORS,
     SensorMeta,
 )
-from .device import async_register_base_device, signal_device_info
+from .device import signal_device_info
 from .fault_history import (
     FAULT_HISTORY_SAVE_DELAY,
     FAULT_HISTORY_STORE_VERSION,
@@ -84,7 +84,7 @@ async def async_setup_entry(
     device_id: str = entry.data[CONF_DEVICE_ID]
     device_name: str = entry.data[CONF_DEVICE_NAME]
     selected: list[str] = entry.data[CONF_SELECTED_SIGNALS]
-    via_device_id = async_register_base_device(hass, entry)
+    via_device_id = coordinator.base_device_registry_id
 
     entities: list[SensorEntity] = []
     for sensor_key in selected:

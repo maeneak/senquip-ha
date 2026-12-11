@@ -5,6 +5,8 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock
 
+import pytest
+
 # Ensure the repo root is on sys.path so `custom_components.senquip` resolves
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -149,3 +151,11 @@ sys.modules.update({
     "homeassistant.helpers.event": _ha_helpers_event,
     "voluptuous": _vol,
 })
+
+
+@pytest.fixture(autouse=True)
+def _empty_device_registry():
+    """Setting up an entry registers its Senquip in the one stub registry."""
+    ha_stubs.DEVICE_REGISTRY.clear()
+    yield
+    ha_stubs.DEVICE_REGISTRY.clear()

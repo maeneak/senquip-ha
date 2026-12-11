@@ -139,11 +139,14 @@ class DeviceRegistry:
     """Stub device registry; ``devices`` maps device id to a device object.
 
     ``async_get_or_create`` finds a device by its identifiers, as Home
-    Assistant does, and gives a new one the next ``device-id-<n>``.
+    Assistant does, and gives a new one the next ``device-id-<n>``. An ID is
+    never given twice, also after ``clear``. ``tests/conftest.py`` clears the
+    registry around every test.
     """
 
     def __init__(self):
         self.devices = {}
+        self._created = 0
 
     def clear(self):
         self.devices.clear()
@@ -155,8 +158,9 @@ class DeviceRegistry:
         for device in self.devices.values():
             if getattr(device, "identifiers", None) == identifiers:
                 return device
+        self._created += 1
         device = SimpleNamespace(
-            id=f"device-id-{len(self.devices) + 1}",
+            id=f"device-id-{self._created}",
             config_entry_id=config_entry_id,
             identifiers=identifiers,
             name_by_user=None,
