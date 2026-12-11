@@ -1,0 +1,85 @@
+# Work plan
+
+This plan follows a full review of version 0.11.4 on 2026-12-11, checked against Home Assistant 2026.12. It lists what to change, why, and in what order. Tick an item when its change is merged.
+
+## Decisions
+
+Made on 2026-12-11:
+
+- **Minimum Home Assistant version:** 2026.11, from phase 3 onward. Until then the integration keeps working on 2024.8.
+- **"Device Active" sensor:** becomes "Running" and is on while engine speed is above zero.
+- **Distribution:** stay a custom repository. No catalogue listing.
+
+Still open:
+
+- **Repository visibility.** The repository holds a real diagnostics download, raw example payloads and a manufacturer's interface document. Either the repository goes private, or those files are removed. A private repository cannot be installed or updated through the Marketplace, so updates would be copied to the Home Assistant host by hand.
+
+## How to work through it
+
+- One pull request per item or per small group of related items.
+- Review every pull request and fix the findings before merging.
+- A change to setup, the config flow or entity registration is also run in a real Home Assistant core, not only against the test stubs. The stubs did not catch the entity registration failure fixed in 0.11.4.
+
+## Phase 1: reliable data (0.12.0)
+
+Fixes to what the sensors report. No change to setup data or entity identity.
+
+- [ ] **Checks on every push.** A GitHub Actions workflow that runs hassfest and the test suite.
+- [ ] **Running totals survive engine-off.** A total such as fuel used or engine hours can come back slightly lower after the ECU restarts. The guard against small drops compares with the previous value, but a port's values are deleted when the port goes quiet, so the guard has nothing to compare. Hold the last accepted total for the life of the coordinator.
+- [ ] **Offline timeout follows the publish interval.** The timeout is a fixed 30 seconds, so a Senquip that publishes less often than that shows offline between messages. Measure the interval and wait for about three missed messages, never less than 30 seconds.
+- [ ] **Batched payloads use the newest item.** An array payload currently yields its first matching item, which is the oldest. A single payload that names another device ID should be ignored.
+- [ ] **Setup errors say what went wrong.** Adding a Senquip that is already set up reports "discovery failed" because the abort is raised inside the discovery task and caught. Give separate messages for no data, MQTT not ready and an unusable payload. Refuse a payload without a device ID instead of registering it as "unknown".
+- [ ] **Unload order.** Stop the coordinator only after the platforms have unloaded.
+- [ ] **"Running" sensor.** Replace the "Device Active" logic, which today equals the port connectivity sensor, with engine speed above zero. A port that reports no engine speed keeps the present meaning: on while it has data. The unique ID stays the same.
+
+Investigated and not planned:
+
+- **Grace period for a CAN port missing from one payload.** The review suggested one. About 3,000 captured payloads with engines running contain no single-payload gap; every gap was a real power-down or a Senquip outage. A grace period would only delay the moment sensors go unavailable. Revisit if a capture ever shows a single-payload gap.
+
+## Phase 2: safe to publish
+
+- [ ] **Redact the diagnostics download.** Device ID, MQTT topic, IP addresses and position.
+- [ ] **Repository contents.** Settle the visibility question above, then remove what should not be public.
+- [ ] **Licence file.** The README says MIT; there is no licence file.
+- [ ] **Manifest.** Add `issue_tracker` and `integration_type`, and point `documentation` at this repository.
+- [ ] **`hacs.json`.** Drop the keys the Marketplace no longer reads (`domains`, `iot_class`, `render_readme`).
+- [ ] **Remove `strings.json`.** A custom integration is read only from `translations/en.json`.
+- [ ] **Brand icon** in `custom_components/senquip/brand/`.
+- [ ] **Repository description and topics,** then add the HACS validation action to the checks.
+- [ ] **First tagged release.** The tag matches the manifest version and carries release notes. Move the change history out of the README into the releases.
+
+## Phase 3: foundation
+
+Internal changes that the phase 4 work builds on.
+
+- [ ] **Raise the minimum version to 2026.11** and delete the compatibility code for older cores, including the device link shim in `device.py`.
+- [ ] **Runtime data on the config entry** (`entry.runtime_data`, typed entry) in place of `hass.data`.
+- [ ] **Module layout.** Coordinator in `coordinator.py`, shared entity base in `entity.py`.
+- [ ] **Flow types.** `ConfigFlowResult`, an options flow that does not take the entry in its constructor, and `PARALLEL_UPDATES` on both platforms.
+- [ ] **Fault history sensor lifecycle.** It overrides the add and remove hooks, so it needs the opt-in that Home Assistant requires before 2027.11. Drop the restore path kept for logs saved by 0.6.0.
+- [ ] **Tests on a real core.** Move the config flow, setup and entity tests to `pytest-homeassistant`. Decoder tests stay plain unit tests. Run the checks against the minimum and the latest Home Assistant.
+- [ ] **Held totals across a restart.** Seed the held totals from the restored sensor state, so a restart while an engine is off does not lose them.
+- [ ] **Diagnostics cost.** Stop building the per-frame diagnostics on every payload, and stop reading DM1 reports out of that structure.
+
+## Phase 4: friendly setup and names
+
+Unique IDs do not change in this phase, so entity IDs and history are kept.
+
+- [ ] **A name for each CAN port at setup.** The Senquip and both port devices get the same name today and have to be renamed by hand.
+- [ ] **Plain entity names.** Drop the message acronym ("Engine Speed (EEC1)") unless it is needed to tell two signals apart. Use translation keys for the fixed entities and an `icons.json`.
+- [ ] **Sensible precision and device classes.** Set a display precision per signal. Give fuel rate the `volume_flow_rate` device class.
+- [ ] **Signal picker.** Group by port and by kind of signal, with a recommended set already ticked.
+- [ ] **Reconfigure step** to change the topic or name. Validate the topic. Keep the options flow for behaviour only.
+- [ ] **Faults you can act on.** A "problem" binary sensor per engine that is on while a fault is active, and an event entity for new faults. Keep the bus event for one more release.
+- [ ] **README.** What it is, installing, a setup walkthrough with screenshots, the entities, troubleshooting and removal.
+
+## Phase 5: backlog
+
+- **Signals keyed by source address,** for a bus where two ECUs send the same parameter.
+- **Custom profiles outside the integration folder,** which an update replaces.
+- **Repair notices** for problems the user can fix, such as a profile that fails to load.
+- **Discovery from the MQTT topic,** if a common topic pattern exists.
+
+## Known limits
+
+- **Faults in a multi-fault DM1 message are counted but not named.** The Senquip sends one frame per CAN ID, so the packets that carry the individual codes cannot be put back together.
