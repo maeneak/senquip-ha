@@ -96,10 +96,13 @@ _HIDDEN_PGNS = frozenset(
         129025,
         129029,
         127233,
-        # NMEA 2000 navigation: destination, route and waypoints
+        # NMEA 2000 navigation: destination, routes and waypoints
         129284,
         129285,
-        130074,
+        *range(130064, 130075),
+        # NMEA 2000 station reports (tide, weather, buoy) give the station's
+        # position. A vessel's own weather station gives the vessel's
+        *range(130320, 130325),
         # NMEA 2000 AIS and DSC: positions, vessel names, call signs, MMSI
         129038,
         129039,

@@ -112,7 +112,12 @@ HIDDEN_MESSAGES = [
     ("nmea2000", 127233),  # man overboard
     ("nmea2000", 129284),  # navigation data
     ("nmea2000", 129285),  # route and waypoint
-    ("nmea2000", 130074),  # waypoint list
+    ("nmea2000", 130064),  # first of the route and waypoint block
+    ("nmea2000", 130067),  # route: waypoint name and position
+    ("nmea2000", 130074),  # last of the route and waypoint block
+    ("nmea2000", 130320),  # first of the station reports
+    ("nmea2000", 130323),  # weather station
+    ("nmea2000", 130324),  # last of the station reports
     ("nmea2000", 129038),  # AIS class A position
     ("nmea2000", 129039),  # AIS class B position
     ("nmea2000", 129040),  # AIS class B extended position

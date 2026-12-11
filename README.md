@@ -247,7 +247,7 @@ From 0.12.1 the download can be posted in a public issue. These are replaced wit
 - The device ID, wherever it is written, and the MQTT topic
 - IP and MAC addresses, wherever they are written, and every value whose key names an address, a network, a modem or a SIM (`wifi_ip`, `eth_mac`, `wifi_ssid`, `gsm_imei`, `gsm_ccid` and similar)
 - Position: every value whose key names it (`gps_lat`, `gps_speed`, `latitude`, `location` and similar)
-- The content of CAN messages that identify an engine, an ECU or a vessel, or give a position. J1939: address claimed, commanded address, ECU identification, driver's identification, component identification, the VIN and vehicle position. NMEA 2000: product and configuration information, position, navigation and waypoints, man overboard, AIS and DSC
+- The content of CAN messages that identify an engine, an ECU or a vessel, or give a position. J1939: address claimed, commanded address, ECU identification, driver's identification, component identification, the VIN and vehicle position. NMEA 2000: product and configuration information, position, navigation, routes and waypoints, man overboard, station reports (tide, weather, buoy), AIS and DSC
 - All multi-packet J1939 data. The integration receives one packet of a message at a time, so it cannot tell part of a fault list from part of a VIN. What each sender announced is kept
 
 The device name is kept. So is every CAN message not listed above, among them proprietary messages and messages with an 11-bit ID. Read the file before posting it if the name, an event message, a custom parameter or such a message holds something private.
