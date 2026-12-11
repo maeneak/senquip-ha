@@ -153,14 +153,25 @@ def test_nothing_published_in_time(make_flow, monkeypatch):
 
 
 @pytest.mark.parametrize("make_flow", [_setup_flow, _options_flow])
-def test_only_messages_that_are_not_json_count_as_no_data(make_flow, monkeypatch):
+def test_only_messages_that_are_not_json_are_not_called_no_data(make_flow, monkeypatch):
+    """Something did arrive: the topic carries the wrong thing."""
     monkeypatch.setattr(config_flow, "DISCOVERY_TIMEOUT", 0.01)
-    assert _reason(make_flow(), "hello", "{broken") == "no_data"
+    flow = make_flow()
+    assert _reason(flow, "hello", "{broken") == "invalid_payload"
+    assert flow.subscribed_after == []
+
+
+@pytest.mark.parametrize("make_flow", [_setup_flow, _options_flow])
+def test_json_after_messages_that_are_not_json_is_used(make_flow):
+    flow = make_flow()
+    _discover(flow, "hello", json.dumps({"deviceid": "DEV1", "vin": 24.0}))
+    assert flow._device_payload["vin"] == 24.0
 
 
 @pytest.mark.parametrize("make_flow", [_setup_flow, _options_flow])
 @pytest.mark.parametrize("message", ["[]", '"text"', "42", "[1, 2]", "null"])
-def test_json_that_is_not_a_payload(make_flow, message):
+def test_json_that_is_not_a_payload(make_flow, message, monkeypatch):
+    monkeypatch.setattr(config_flow, "DISCOVERY_TIMEOUT", 0.01)
     assert _reason(make_flow(), message) == "invalid_payload"
 
 
@@ -201,6 +212,64 @@ def test_options_take_their_own_item_of_a_batch():
     assert flow._live_payload == {"deviceid": "DEV1", "vin": 2}
 
 
+def test_options_take_the_newest_of_their_items_in_a_batch():
+    """The same item the sensors are fed from."""
+    flow = _options_flow()
+    batch = [
+        {"deviceid": "DEV1", "ts": 1005.0, "vin": 2},
+        {"deviceid": "DEV1", "ts": 1010.0, "vin": 3},
+        {"deviceid": "DEV1", "ts": 1000.0, "vin": 1},
+    ]
+    _discover(flow, json.dumps(batch))
+    assert flow._live_payload["vin"] == 3
+
+
+def test_options_wait_for_their_own_senquip():
+    """Two Senquips on one topic: ports and signals are not built from the other's data."""
+    flow = _options_flow()
+    _discover(
+        flow,
+        json.dumps({"deviceid": "DEV2", "vin": 1, "can1": []}),
+        json.dumps([{"deviceid": "DEV2", "vin": 1}]),
+        json.dumps({"deviceid": "DEV1", "vin": 2}),
+    )
+    assert flow._live_payload == {"deviceid": "DEV1", "vin": 2}
+    assert flow.subscribed_after == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    [{"deviceid": "DEV2", "vin": 1}, [{"deviceid": "DEV2"}, {"deviceid": 7}], {"deviceid": 1}],
+)
+def test_options_say_when_only_another_senquip_is_heard(message, monkeypatch):
+    monkeypatch.setattr(config_flow, "DISCOVERY_TIMEOUT", 0.01)
+    flow = _options_flow()
+    assert _reason(flow, json.dumps(message)) == "wrong_device"
+    assert flow.subscribed_after == []
+
+
+def test_options_match_a_numeric_device_id():
+    """The entry stores the ID as text; a Senquip may send it as a number."""
+    flow = _options_flow()
+    flow._device_id = "12345"
+    _discover(flow, json.dumps([{"deviceid": 99, "vin": 1}, {"deviceid": 12345, "vin": 2}]))
+    assert flow._live_payload["vin"] == 2
+
+
+def test_options_take_a_payload_that_names_no_device():
+    flow = _options_flow()
+    _discover(flow, json.dumps({"vin": 24.0}))
+    assert flow._live_payload == {"vin": 24.0}
+
+
+def test_wrong_device_is_shown_to_the_user():
+    flow = _options_flow()
+    done = _finish_discover_step(flow, _DiscoveryError("wrong_device"))
+    assert done == {"next_step_id": "discovery_failed"}
+    form = asyncio.run(flow.async_step_discovery_failed())
+    assert form == {"step_id": "discovery_failed", "errors": {"base": "wrong_device"}}
+
+
 # ── What the user is shown ───────────────────────────────────────────────
 
 
@@ -239,7 +308,7 @@ def test_every_reason_has_a_text():
     strings = json.loads(TRANSLATIONS.read_text(encoding="utf-8"))
     shared = {"no_data", "mqtt_unavailable", "invalid_payload", "unknown"}
     assert shared | {"no_device_id"} <= set(strings["config"]["error"])
-    assert shared <= set(strings["options"]["error"])
+    assert shared | {"wrong_device"} <= set(strings["options"]["error"])
 
 
 # ── A Senquip that is already set up ─────────────────────────────────────

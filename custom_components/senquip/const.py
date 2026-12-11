@@ -40,6 +40,17 @@ CONF_PORT_CONFIGS = "port_configs"
 DEVICE_TIMEOUT = 30
 DEVICE_TIMEOUT_INTERVALS = 3
 PUBLISH_INTERVAL_SAMPLES = 5
+# With fewer intervals than this, one of them may be an outage and not the
+# publish interval, so the timeout is kept below DEVICE_TIMEOUT_UNSETTLED_MAX
+DEVICE_TIMEOUT_SETTLED_SAMPLES = 3
+DEVICE_TIMEOUT_UNSETTLED_MAX = 300
+# A payload time this far behind the previous one means the Senquip's clock
+# was set back, not that an old message was delivered again
+PAYLOAD_CLOCK_RESET = 86400
+
+# A running total that reads below the held one is taken as the real count
+# once it has risen this many times without reaching it
+HELD_TOTAL_RISES = 10
 
 # Fired on the HA event bus when a DM1 fault becomes active or clears
 EVENT_DM1_FAULT = "senquip_dm1_fault"

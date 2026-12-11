@@ -132,6 +132,7 @@
             "no_data": "No message arrived on the topic within 60 seconds. Check the topic, and that the Senquip is powered and publishing.",
             "mqtt_unavailable": "The MQTT integration is not set up, or did not load. Check it under Settings > Devices & services, then try again.",
             "invalid_payload": "The message on this topic is not Senquip data. Check that the topic carries the Senquip's JSON data.",
+            "wrong_device": "The messages on this topic are from another Senquip. Give each Senquip a topic of its own. If this Senquip was replaced, remove the device and add the new one.",
             "unknown": "Unexpected error. The Home Assistant log has the details."
         }
     }
