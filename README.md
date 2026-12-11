@@ -50,6 +50,7 @@ The integration subscribes to MQTT telemetry, supports protocol-based CAN decodi
 - Setup says why it could not read a Senquip (0.12.0): already set up, no message on the topic, MQTT not set up, or a message that is not Senquip data. A message without a device ID is refused. Earlier versions reported these as `No data was received within 60 seconds`
 - Adding a Senquip before the MQTT integration is set up no longer freezes Home Assistant (0.12.0). Earlier versions retried discovery without end, and Home Assistant stopped responding until it was restarted
 - A batched message uses its newest payload, and a payload from another Senquip on the same topic is ignored with one warning in the log (0.12.0)
+- `Transmission Oil Pressure` reads four times higher, which is correct (0.12.1). It was decoded on the engine oil pressure scale, so a gearbox at about 18 bar showed 4.6 bar. History recorded before the update keeps the old figures. `Particulate Trap Inlet Pressure` had the wrong scale too, and `Exhaust Gas Temperature` was read one byte early
 - Profile overlays for CAN protocols via `custom_components/senquip/can_profiles/`
 - Options flow to rediscover and reconfigure protocols/signals without removing the integration (see [Changing signals later](#changing-signals-later))
 - CAN frame history (0.10.0): the integration records the CAN frames it receives, so `Configure` can offer CAN signals while the engines are off (see [Recorded CAN frames](#recorded-can-frames))

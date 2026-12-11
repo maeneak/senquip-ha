@@ -33,6 +33,10 @@ Fixes to what the sensors report. No change to setup data or entity identity.
 - [x] **Unload order.** Stop the coordinator only after the platforms have unloaded.
 - [x] **"Running" sensor.** Replace the "Device Active" logic, which today equals the port connectivity sensor, with engine speed above zero. A port that reports no engine speed keeps the present meaning: on while it has data. The unique ID stays the same.
 
+Added in 0.12.1:
+
+- [x] **Transmission oil pressure scale.** The gearbox read 4.6 bar where the engine display shows about 16. The base table decoded SPN 127 at 4 kPa per bit, the engine oil pressure scale, where J1939 and the engine maker give 16. The same frames now read about 18 bar; the difference from the display is not explained yet. Two more errors turned up when the rest of the table was compared with the maker's document: particulate trap inlet pressure (SPN 81) had the wrong scale, and exhaust gas temperature (SPN 173) was read one byte early. Neither is sent on the installation the table was checked against.
+
 Investigated and not planned:
 
 - **Grace period for a CAN port missing from one payload.** The review suggested one. About 3,000 captured payloads with engines running contain no single-payload gap; every gap was a real power-down or a Senquip outage. A grace period would only delay the moment sensors go unavailable. Revisit if a capture ever shows a single-payload gap.
@@ -80,6 +84,7 @@ Unique IDs do not change in this phase, so entity IDs and history are kept.
 - **Custom profiles outside the integration folder,** which an update replaces.
 - **Repair notices** for problems the user can fix, such as a profile that fails to load.
 - **Discovery from the MQTT topic,** if a common topic pattern exists.
+- **Check the base J1939 table against a reference.** Three errors were found by comparing it with one engine maker's document, so signals that document does not cover are unchecked. Known doubts: the labels and positions of SPN 29 and SPN 2970 in EEC2, and engine coolant pressure (SPN 109), where the maker's document gives a scale that does not fit its own range.
 
 ## Known limits
 

@@ -147,6 +147,7 @@ Current notable tests:
 - `tests/test_offline_timeout.py`
 - `tests/test_message_selection.py`
 - `tests/test_config_flow_discovery.py`
+- `tests/test_pressure_scaling.py`
 
 Tests run without Home Assistant installed by using stubs in:
 
