@@ -165,7 +165,7 @@ def test_raw_protocols_report_nothing():
 def _coordinator(configs: dict[str, PortConfig]) -> SenquipDataCoordinator:
     entry = ConfigEntry(
         data={
-            CONF_DEVICE_ID: "HE8EV12LF",
+            CONF_DEVICE_ID: "DEMOSTBD1",
             CONF_SELECTED_SIGNALS: [],
             CONF_PORT_CONFIGS: serialize_port_configs(configs),
         }

@@ -9,10 +9,11 @@ Made on 2026-12-11:
 - **Minimum Home Assistant version:** 2026.11, from phase 3 onward. Until then the integration keeps working on 2024.8.
 - **"Device Active" sensor:** becomes "Running" and is on while engine speed is above zero.
 - **Distribution:** stay a custom repository. No catalogue listing.
+- **Repository visibility:** stays public, with the private data removed from the files. Earlier commits are left as they are.
 
 Still open:
 
-- **Repository visibility.** The repository holds a real diagnostics download, raw example payloads and a manufacturer's interface document. Either the repository goes private, or those files are removed. A private repository cannot be installed or updated through the Marketplace, so updates would be copied to the Home Assistant host by hand.
+- **Third-party documents.** The repository holds a manufacturer's interface document (the PDF and its transcription in `docs/`), copies of two Senquip manual pages and a short extract of the SAE J1939 tables. None is private data, but none is ours to license either.
 
 ## How to work through it
 
@@ -43,13 +44,13 @@ Investigated and not planned:
 
 ## Phase 2: safe to publish
 
-- [ ] **Redact the diagnostics download.** Device ID, MQTT topic, IP addresses and position.
-- [ ] **Repository contents.** Settle the visibility question above, then remove what should not be public.
-- [ ] **Licence file.** The README says MIT; there is no licence file.
-- [ ] **Manifest.** Add `issue_tracker` and `integration_type`, and point `documentation` at this repository.
-- [ ] **`hacs.json`.** Drop the keys the Marketplace no longer reads (`domains`, `iot_class`, `render_readme`).
-- [ ] **Remove `strings.json`.** A custom integration is read only from `translations/en.json`.
-- [ ] **Brand icon** in `custom_components/senquip/brand/`.
+- [x] **Redact the diagnostics download.** Device ID, MQTT topic, IP addresses and position. Also the content of J1939 messages that identify an engine or an ECU.
+- [x] **Repository contents.** The diagnostics download and the raw payloads are removed. Real device IDs and addresses in the tests and the dev tools are replaced with made-up ones. The third-party documents are still to be decided, see above.
+- [x] **Licence file.** The README says MIT; there is no licence file.
+- [x] **Manifest.** Add `issue_tracker` and `integration_type`, and point `documentation` at this repository.
+- [x] **`hacs.json`.** Drop the keys the Marketplace no longer reads (`domains`, `iot_class`, `render_readme`).
+- [x] **Remove `strings.json`.** A custom integration is read only from `translations/en.json`.
+- [x] **Brand icon** in `custom_components/senquip/brand/`.
 - [ ] **Repository description and topics,** then add the HACS validation action to the checks.
 - [ ] **First tagged release.** The tag matches the manifest version and carries release notes. Move the change history out of the README into the releases.
 

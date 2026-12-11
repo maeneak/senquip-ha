@@ -39,7 +39,7 @@ SELECTED = [*CAN1_AND_INTERNAL, *CAN2_SIGNALS]
 
 # EEC1 at 1486 rpm
 EEC1 = {"id": 0x0CF00400, "data": "F07D7D702EFFFFFF"}
-PAYLOAD_CAN2_OFF = {"deviceid": "HE8EV12LF", "vin": 28.2, "can1": [EEC1]}
+PAYLOAD_CAN2_OFF = {"deviceid": "DEMOSTBD1", "vin": 28.2, "can1": [EEC1]}
 PAYLOAD_CAN2_ON = {**PAYLOAD_CAN2_OFF, "can2": [EEC1]}
 
 
@@ -73,7 +73,7 @@ def _flow(selected: list[str] = SELECTED) -> SenquipOptionsFlow:
         entry_id="stbd",
         data={
             "mqtt_topic": "senquip/quad/stbd/json",
-            "device_id": "HE8EV12LF",
+            "device_id": "DEMOSTBD1",
             "device_name": "Starboard Senquip",
             "selected_signals": list(selected),
             "port_configs": serialize_port_configs(_port_configs()),

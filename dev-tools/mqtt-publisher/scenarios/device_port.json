@@ -1,5 +1,5 @@
 {
-    "deviceid": "HD2EKH27F",
+    "deviceid": "DEMOPORT1",
     "vsys": 4.04,
     "vin": 28.21,
     "can2": [
@@ -33,7 +33,7 @@
     "motion": 328,
     "ts": 1770605570.4,
     "time": 1770605570,
-    "wifi_ip": "192.168.125.103",
+    "wifi_ip": "192.168.1.103",
     "wifi_rssi": -21,
     "cp18": 506.6,
     "cp19": 86,

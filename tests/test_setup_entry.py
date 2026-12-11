@@ -26,7 +26,7 @@ from custom_components.senquip.const import (
 from tests.ha_stubs import DEVICE_REGISTRY, ConfigEntry, ConfigEntryNotReady, Store
 
 TOPIC = "senquip/quad/pt/json"
-DEVICE = "HD2EKH27F"
+DEVICE = "DEMOPORT1"
 CATALOGUE_KEY = can_catalogue_store_key(DEVICE)
 
 

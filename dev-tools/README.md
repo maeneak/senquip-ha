@@ -17,18 +17,18 @@ This starts:
   Senquip integration mounted from `custom_components/senquip/` (read-only)
 - **Mosquitto** MQTT broker on port 1883
 - **Test publisher** sending two devices to separate topics every 5s:
-  - `HE8EV12LF` → `senquip/HE8EV12LF/data`
-  - `HD2EKH27F` → `senquip/HD2EKH27F/data`
+  - `DEMOSTBD1` → `senquip/DEMOSTBD1/data`
+  - `DEMOPORT1` → `senquip/DEMOPORT1/data`
 
 ### First-Time HA Setup
 
 1. Open [http://localhost:8123](http://localhost:8123) and create an owner account
 2. Go to **Settings > Devices & Services > Add Integration**
 3. Add the **MQTT** integration — set broker to `mosquitto`, port `1883`
-4. Add the **Senquip Telemetry** integration — enter topic `senquip/HE8EV12LF/data`
+4. Add the **Senquip Telemetry** integration — enter topic `senquip/DEMOSTBD1/data`
 5. Wait for device discovery (the publisher is already sending data)
 6. Configure active CAN ports (protocol + optional profiles) and select signals
-7. Repeat step 4-6 for the second device on topic `senquip/HD2EKH27F/data`
+7. Repeat step 4-6 for the second device on topic `senquip/DEMOPORT1/data`
 
 Changes to the integration source code are picked up on HA restart —
 just `docker compose restart homeassistant`.
@@ -63,7 +63,7 @@ docker compose run --rm publisher \
 # Connect to external broker (no Mosquitto container needed)
 docker compose run --rm publisher \
   python publisher.py --host 192.168.1.50 --port 1883 \
-  --publish senquip/test/data:scenarios/device_he8ev12lf.json:5
+  --publish senquip/test/data:scenarios/device_starboard.json:5
 ```
 
 ## Standalone (No Docker)
@@ -82,7 +82,7 @@ python publisher.py \
 
 # Custom broker
 python publisher.py --host 192.168.1.50 --port 1883 \
-  --publish senquip/test/data:scenarios/device_he8ev12lf.json:5
+  --publish senquip/test/data:scenarios/device_starboard.json:5
 
 # Single shot
 python publisher.py --once --publish senquip/test/data:scenarios/minimal.json:0
@@ -94,8 +94,8 @@ Each scenario is a **single device JSON object** (not an array). Real devices pu
 
 | File | Description |
 | ---- | ----------- |
-| `device_he8ev12lf.json` | HE8EV12LF device — full CAN1+CAN2 data with events (from example.md) |
-| `device_hd2ekh27f.json` | HD2EKH27F device — CAN2 only with custom parameters (from example.md) |
+| `device_starboard.json` | DEMOSTBD1 device — full CAN1+CAN2 data with events |
+| `device_port.json` | DEMOPORT1 device — CAN2 only with custom parameters |
 | `can1_generator.json` | CAN1 only — Cummins QSB4.5 generator (40 frames, standard J1939) |
 | `can2_man_engine.json` | CAN2 only — MAN D2862 main engine (16 frames, use `man_d2862.json` profile with J1939 protocol) |
 | `minimal.json` | Bare minimum device — no CAN data, just internal sensors |

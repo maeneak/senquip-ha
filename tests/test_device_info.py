@@ -30,7 +30,7 @@ from custom_components.senquip.sensor import SenquipDM1FaultHistorySensor
 from tests.ha_stubs import DEVICE_REGISTRY, ConfigEntry, Store
 from tests.ha_stubs import DeviceInfo as _UnknownShape
 
-DEVICE = "HE8EV12LF"
+DEVICE = "DEMOSTBD1"
 NAME = "Starboard Senquip Quad"
 _UNSET = object()
 

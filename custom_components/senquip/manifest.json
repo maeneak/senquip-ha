@@ -4,7 +4,9 @@
     "codeowners": ["@maeneak"],
     "config_flow": true,
     "dependencies": ["mqtt"],
-    "documentation": "https://docs.senquip.com/quad-c2-user-guide/",
+    "documentation": "https://github.com/maeneak/senquip-ha",
+    "integration_type": "hub",
     "iot_class": "local_push",
+    "issue_tracker": "https://github.com/maeneak/senquip-ha/issues",
     "version": "0.12.1"
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -20,6 +21,42 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+REDACTED = "**REDACTED**"
+
+# Values that say which Senquip this is, where it is or how to reach it. A
+# download is often posted in a public issue.
+_PRIVATE_NAMES = frozenset(
+    {
+        "device_id",
+        "deviceid",
+        "mqtt_topic",
+        "ip",
+        "lat",
+        "lon",
+        "latitude",
+        "longitude",
+        "imei",
+        "iccid",
+        "imsi",
+        "mac",
+        "ssid",
+        "bssid",
+    }
+)
+_PRIVATE_SUFFIXES = tuple(
+    f"_{name}" for name in sorted(_PRIVATE_NAMES - {"device_id", "deviceid", "mqtt_topic"})
+)
+_PRIVATE_PREFIX = "gps_"
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+
+# Messages that identify a vehicle or a component. J1939: address claimed (the
+# ECU's NAME), ECU identification, component identification and the VIN.
+# NMEA 2000: product and configuration information, which carry serial numbers.
+_IDENTITY_PGNS = frozenset({60928, 64965, 65259, 65260, 126996, 126998})
+_TP_CM_PGN = 60416
+_TP_DT_PGN = 60160
+_FRAME_CONTENT_KEYS = frozenset({"data", "sample", "samples", "spns"})
 
 
 async def async_get_config_entry_diagnostics(
@@ -59,7 +96,7 @@ async def async_get_config_entry_diagnostics(
             "unavailable_spns": null_spns,
         }
 
-    return {
+    report = {
         "config": {
             "device_id": entry.data.get(CONF_DEVICE_ID),
             "device_name": entry.data.get(CONF_DEVICE_NAME),
@@ -72,6 +109,94 @@ async def async_get_config_entry_diagnostics(
         "profile_errors": getattr(coordinator, "_profile_errors", {}),
         "can_frame_history": _can_frame_history(coordinator),
     }
+    return _redact(report, _device_id_pattern(entry.data.get(CONF_DEVICE_ID)))
+
+
+def _device_id_pattern(device_id: Any) -> re.Pattern[str] | None:
+    """Match the device ID wherever it is written, such as inside a name."""
+    if not isinstance(device_id, str) or len(device_id.strip()) < 4:
+        return None
+    return re.compile(re.escape(device_id.strip()), re.IGNORECASE)
+
+
+def _is_private_key(key: Any) -> bool:
+    """True for a key whose value is private. Signal keys are judged by their
+    last part: ``internal.main.wifi_ip`` is ``wifi_ip``."""
+    name = str(key).rsplit(".", 1)[-1].lower()
+    return (
+        name in _PRIVATE_NAMES
+        or name.startswith(_PRIVATE_PREFIX)
+        or name.endswith(_PRIVATE_SUFFIXES)
+    )
+
+
+def _redact_text(text: str, device_id: re.Pattern[str] | None) -> str:
+    text = _IPV4.sub(REDACTED, text)
+    if device_id is not None:
+        text = device_id.sub(REDACTED, text)
+    return text
+
+
+def _announced_pgn(frame: dict[str, Any]) -> int | None:
+    """PGN that a transport protocol connection message says will follow."""
+    try:
+        data = bytes.fromhex(frame["data"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return int.from_bytes(data[5:8], "little") if len(data) >= 8 else None
+
+
+def _identity_transfers(frames: list[Any]) -> set[Any]:
+    """Source addresses whose multi-packet data must be hidden: the source
+    announced an identity message, or nothing says what it is sending."""
+    announced: dict[Any, int | None] = {}
+    senders: set[Any] = set()
+    for frame in frames:
+        if not isinstance(frame, dict):
+            continue
+        source = frame.get("source_address")
+        if frame.get("pgn") == _TP_CM_PGN:
+            announced[source] = _announced_pgn(frame)
+        elif frame.get("pgn") == _TP_DT_PGN:
+            senders.add(source)
+    return {
+        source
+        for source in senders
+        if announced.get(source) is None or announced[source] in _IDENTITY_PGNS
+    }
+
+
+def _redact(value: Any, device_id: re.Pattern[str] | None, hide_content: bool = False) -> Any:
+    """Copy ``value`` without the device ID, MQTT topic, addresses, position
+    or the content of J1939 identity messages."""
+    if isinstance(value, dict):
+        identity = hide_content or value.get("pgn") in _IDENTITY_PGNS
+        redacted: dict[Any, Any] = {}
+        for key, item in value.items():
+            if isinstance(key, str):
+                key = _redact_text(key, device_id)
+            if item is None or item == "":
+                redacted[key] = item
+            elif _is_private_key(key) or (identity and key in _FRAME_CONTENT_KEYS):
+                redacted[key] = REDACTED
+            else:
+                redacted[key] = _redact(item, device_id)
+        return redacted
+    if isinstance(value, (list, tuple)):
+        hidden = _identity_transfers(list(value))
+        return [
+            _redact(
+                item,
+                device_id,
+                hide_content=isinstance(item, dict)
+                and item.get("pgn") == _TP_DT_PGN
+                and item.get("source_address") in hidden,
+            )
+            for item in value
+        ]
+    if isinstance(value, str):
+        return _redact_text(value, device_id)
+    return value
 
 
 def _can_frame_history(coordinator: Any) -> dict[str, Any]:

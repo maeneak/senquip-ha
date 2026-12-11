@@ -1,5 +1,5 @@
 {
-    "deviceid": "HE8EV12LF",
+    "deviceid": "DEMOSTBD1",
     "vsys": 4.17,
     "vin": 28.09,
     "can2": [
@@ -33,6 +33,6 @@
     "motion": 508,
     "ts": 1770605573.1,
     "time": 1770605573,
-    "wifi_ip": "192.168.100.179",
+    "wifi_ip": "192.168.1.104",
     "wifi_rssi": -19
 }
