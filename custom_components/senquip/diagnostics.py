@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 from typing import Any
@@ -18,6 +19,7 @@ from .const import (
     CONF_SELECTED_SIGNALS,
     DIAGNOSTICS_MAX_FRAMES,
     DOMAIN,
+    KNOWN_PORT_FAMILIES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -65,6 +67,9 @@ _WORD_BREAK = re.compile(r"[^a-z0-9]+")
 # Addresses inside text, such as an event message
 _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 _MAC = re.compile(r"(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5,}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])")
+# ...and written without separators: twelve hex digits, at least one a letter.
+# Not after or before a hyphen: that is the end of a UUID
+_MAC_BARE = re.compile(r"(?<![0-9A-Za-z-])(?=[0-9]*[A-Fa-f])[0-9A-Fa-f]{12}(?![0-9A-Za-z-])")
 _HEX_GROUPS = r"[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*"
 # Written in full (eight groups) or with "::". A time of day has neither
 _IPV6 = re.compile(
@@ -87,13 +92,16 @@ _HIDDEN_PGNS = frozenset(
         65131,
         65259,
         65260,
-        # NMEA 2000 identity: product and configuration information
+        # NMEA 2000 identity: product and configuration information, and the
+        # engine's static parameters, which hold its VIN
         126996,
         126998,
+        127498,
         # J1939 vehicle position
         65267,
-        # NMEA 2000 position: rapid update, GNSS, man overboard
+        # NMEA 2000 position: rapid update and its delta, GNSS, man overboard
         129025,
+        129027,
         129029,
         127233,
         # NMEA 2000 navigation: destination, routes and waypoints
@@ -122,8 +130,12 @@ _HIDDEN_PGNS = frozenset(
 _HIDDEN_SPNS = frozenset({237, 584, 585, 586, 587, 588, 2901, 2902, 2903, 2904, 4304})
 # What a frame record or an undecoded-data report holds of a message's content
 _FRAME_CONTENT_KEYS = frozenset({"data", "samples", "spns", "fields"})
+# ...and what holds hex or a number written as hex. It is shown as it is and
+# never searched, so a device ID made of hex digits is not found inside it
+_HEX_KEYS = frozenset({"data", "sample", "samples", "can_id_hex", "pgn_hex"})
 _RAW_SIGNAL_KEY = re.compile(r"\.raw\.(\d+)$")
 _SPN_SIGNAL_KEY = re.compile(r"\.spn(\d+)$")
+_DECODED_SIGNAL_KEY = re.compile(r"can\.(?P<port>[^.]+)\.[^.]+\.spn(?P<spn>\d+)")
 
 
 async def async_get_config_entry_diagnostics(
@@ -163,6 +175,7 @@ async def async_get_config_entry_diagnostics(
             "unavailable_spns": null_spns,
         }
 
+    current_values = coordinator.data or {}
     report = {
         "config": {
             "device_id": entry.data.get(CONF_DEVICE_ID),
@@ -171,12 +184,16 @@ async def async_get_config_entry_diagnostics(
             "selected_signals": entry.data.get(CONF_SELECTED_SIGNALS, []),
             "port_configs": entry.data.get(CONF_PORT_CONFIGS, {}),
         },
-        "current_values": coordinator.data or {},
+        "current_values": current_values,
         "can_bus": can_summary,
         "profile_errors": getattr(coordinator, "_profile_errors", {}),
         "can_frame_history": _can_frame_history(coordinator),
     }
-    return _redact(report, _device_id_pattern(entry.data.get(CONF_DEVICE_ID)))
+    return _redact(
+        report,
+        _device_id_pattern(entry.data.get(CONF_DEVICE_ID)),
+        _signals_of_hidden_messages(coordinator, current_values),
+    )
 
 
 def _device_id_pattern(device_id: Any) -> re.Pattern[str] | None:
@@ -193,9 +210,43 @@ def _is_hidden_pgn(pgn: Any) -> bool:
     return isinstance(pgn, int) and pgn in _HIDDEN_PGNS
 
 
+def _holds_hidden_spn(spns: Any) -> bool:
+    """True for a frame's decoded signals when one of them is hidden."""
+    if not isinstance(spns, dict):
+        return False
+    return any(str(spn).isdecimal() and int(spn) in _HIDDEN_SPNS for spn in spns)
+
+
+def _signals_of_hidden_messages(coordinator: Any, keys: Any) -> frozenset[str]:
+    """Decoded signals that belong to a hidden message.
+
+    A profile can give such a signal any SPN number, so the port's decoder is
+    asked which message each signal is read from.
+    """
+    get_runtime = getattr(coordinator, "get_can_runtime", None)
+    if not callable(get_runtime):
+        return frozenset()
+    hidden: set[str] = set()
+    for key in keys:
+        match = _DECODED_SIGNAL_KEY.fullmatch(key) if isinstance(key, str) else None
+        if match is None:
+            continue
+        try:
+            runtime = get_runtime(match.group("port"))
+            definition = runtime[1].get_spn_def(int(match.group("spn"))) if runtime else None
+        except Exception:  # noqa: BLE001 - diagnostics must still download
+            continue
+        if definition is not None and _is_hidden_pgn(getattr(definition, "pgn", None)):
+            hidden.add(key)
+    return frozenset(hidden)
+
+
 def _is_private_key(key: Any) -> bool:
     """True for a key whose value is private."""
     text = str(key).lower()
+    if text in KNOWN_PORT_FAMILIES:
+        # A port's own name ("gps"), as a key of the port settings
+        return False
     if (match := _RAW_SIGNAL_KEY.search(text)) is not None:
         return _is_hidden_pgn(match.group(1))
     if (match := _SPN_SIGNAL_KEY.search(text)) is not None:
@@ -204,15 +255,35 @@ def _is_private_key(key: Any) -> bool:
     return name in _PRIVATE_KEYS or not _PRIVATE_WORDS.isdisjoint(_WORD_BREAK.split(name))
 
 
+def _is_hex_content(key: Any) -> bool:
+    """True for a key whose value is hex by construction."""
+    return isinstance(key, str) and (key in _HEX_KEYS or _RAW_SIGNAL_KEY.search(key.lower()) is not None)
+
+
 def _redact_text(text: str, device_id: re.Pattern[str] | None) -> str:
-    for pattern in (_IPV4, _MAC, _IPV6):
+    for pattern in (_IPV4, _MAC, _MAC_BARE, _IPV6):
         text = pattern.sub(REDACTED, text)
     if device_id is not None:
         text = device_id.sub(REDACTED, text)
     return text
 
 
-def _redact(value: Any, device_id: re.Pattern[str] | None) -> Any:
+def _unused_key(key: Any, taken: dict[Any, Any]) -> Any:
+    """Two keys can read the same once redacted. The later one is numbered,
+    so that no value is lost."""
+    if key not in taken:
+        return key
+    number = 2
+    while f"{key} ({number})" in taken:
+        number += 1
+    return f"{key} ({number})"
+
+
+def _redact(
+    value: Any,
+    device_id: re.Pattern[str] | None,
+    hidden_signals: frozenset[str] = frozenset(),
+) -> Any:
     """Copy ``value`` without the device ID, MQTT topic, addresses, position
     or the content of CAN messages that carry an identity or a position.
 
@@ -221,19 +292,23 @@ def _redact(value: Any, device_id: re.Pattern[str] | None) -> Any:
     it was unset.
     """
     if isinstance(value, dict):
-        hidden = _is_hidden_pgn(value.get("pgn"))
+        # A frame record or a report entry on a hidden message, or a frame
+        # that a profile decodes a hidden signal from
+        hidden = _is_hidden_pgn(value.get("pgn")) or _holds_hidden_spn(value.get("spns"))
         redacted: dict[Any, Any] = {}
         for key, item in value.items():
-            shown_key = _redact_text(key, device_id) if isinstance(key, str) else key
+            shown_key = _unused_key(_redact_text(key, device_id) if isinstance(key, str) else key, redacted)
             if item is None or item == "":
                 redacted[shown_key] = item
-            elif _is_private_key(key) or (hidden and key in _FRAME_CONTENT_KEYS):
+            elif key in hidden_signals or _is_private_key(key) or (hidden and key in _FRAME_CONTENT_KEYS):
                 redacted[shown_key] = REDACTED
+            elif _is_hex_content(key):
+                redacted[shown_key] = copy.deepcopy(item)
             else:
-                redacted[shown_key] = _redact(item, device_id)
+                redacted[shown_key] = _redact(item, device_id, hidden_signals)
         return redacted
     if isinstance(value, (list, tuple)):
-        return [_redact(item, device_id) for item in value]
+        return [_redact(item, device_id, hidden_signals) for item in value]
     if isinstance(value, str):
         return _redact_text(value, device_id)
     return value

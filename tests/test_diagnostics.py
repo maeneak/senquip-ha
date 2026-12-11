@@ -8,7 +8,12 @@ from datetime import datetime, timezone
 import pytest
 
 from custom_components.senquip.can_catalogue import CANFrameCatalogue
-from custom_components.senquip.can_protocols.j1939.database import PGNDefinition, SPNDefinition
+from custom_components.senquip.can_protocols.j1939.database import (
+    PGN_DATABASE,
+    SPN_DATABASE,
+    PGNDefinition,
+    SPNDefinition,
+)
 from custom_components.senquip.can_protocols.j1939.decoder import J1939Decoder
 from custom_components.senquip.can_protocols.j1939.undecoded import undecoded_report
 from custom_components.senquip.can_protocols.registry import get_can_protocol
@@ -16,8 +21,12 @@ from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
     CONF_MQTT_TOPIC,
+    CONF_PORT_CONFIGS,
+    CONF_SELECTED_SIGNALS,
     DIAGNOSTICS_MAX_FRAMES,
     DOMAIN,
+    build_default_port_configs,
+    serialize_port_configs,
 )
 from custom_components.senquip.diagnostics import (
     REDACTED,
@@ -89,6 +98,8 @@ DEVICE = "AB12CD34E"
 NOW = datetime(2026, 11, 20, 8, 0, tzinfo=timezone.utc)
 
 SECRET = "3141424344454647"  # stands for a VIN, a serial number or a position
+POSITION = "00E1F50500A3E111"  # latitude and longitude as J1939 sends them; no real place
+EEC1 = "F07D82DC2E00F482"  # engine speed
 ORDINARY = "7D2040FFFFFFFFFF"
 ORDINARY_PGN = 65247  # not in the J1939 database and nothing private
 
@@ -107,7 +118,9 @@ HIDDEN_MESSAGES = [
     ("nmea2000", 60160),
     ("nmea2000", 126996),  # product information
     ("nmea2000", 126998),  # configuration information
+    ("nmea2000", 127498),  # engine parameters, static: the VIN
     ("nmea2000", 129025),  # position, rapid update
+    ("nmea2000", 129027),  # position delta
     ("nmea2000", 129029),  # GNSS position
     ("nmea2000", 127233),  # man overboard
     ("nmea2000", 129284),  # navigation data
@@ -152,15 +165,40 @@ def _can_id(pgn, source=0, priority=6):
     return (priority << 26) | (pgn << 8) | source
 
 
-def _decoded(protocol_id, sent, selected=(), decoder=None):
-    """Values and frame records as the protocol reports ``sent`` (PGN, data) pairs."""
+def _decoded_frames(protocol_id, received, selected=(), decoder=None):
+    """Values and frame records as the protocol reports the ``received`` frames."""
     protocol = get_can_protocol(protocol_id)
     if decoder is None:
         decoder, _ = protocol.build_decoder([])
-    values, frames, _ = protocol.decode_runtime(
-        [{"id": _can_id(pgn), "data": data} for pgn, data in sent], "can1", set(selected), decoder
-    )
+    values, frames, _ = protocol.decode_runtime(received, "can1", set(selected), decoder)
     return values, frames
+
+
+def _decoded(protocol_id, sent, selected=(), decoder=None):
+    """The same for ``sent`` (PGN, data) pairs."""
+    return _decoded_frames(
+        protocol_id, [{"id": _can_id(pgn), "data": data} for pgn, data in sent], selected, decoder
+    )
+
+
+class _PortCoordinator(_CoordinatorStub):
+    """A coordinator with a set-up CAN port: its decoder, and the frames it
+    recorded with the report on them."""
+
+    def __init__(self, data, frames, decoder, recorded=()):
+        super().__init__(diagnostics={"can1": {"protocol": "j1939", "frames": frames}}, data=data)
+        self._decoder = decoder
+        self.can_catalogue = CANFrameCatalogue()
+        if recorded:
+            self.can_catalogue.record("can1", recorded, NOW)
+
+    def get_can_runtime(self, port_id):
+        return (get_can_protocol("j1939"), self._decoder) if port_id == "can1" else None
+
+    def describe_undecoded_can(self, port_id):
+        return undecoded_report(
+            self.can_catalogue.frames_for(port_id), self.can_catalogue.last_seen(port_id), self._decoder
+        )
 
 
 def _position_decoder():
@@ -292,6 +330,8 @@ def test_keys_that_only_look_private_are_kept(key):
         ("Server 2001:db8:0:0:0:0:0:1 answered", f"Server {REDACTED} answered"),
         ("Server 2001:db8::1.", f"Server {REDACTED}."),
         ("Listening on ::1", f"Listening on {REDACTED}"),
+        ("Tag 001A2B3C4D5E seen", f"Tag {REDACTED} seen"),
+        ("tag_001a2b3c4d5e", f"tag_{REDACTED}"),
         ("Prefix 2001:db8:: given", f"Prefix {REDACTED} given"),
     ],
 )
@@ -312,6 +352,9 @@ def test_addresses_in_text_are_redacted(text, shown):
         "OID 1.3.6.1.4.1",
         "Called node::feed",
         "Scope ::default",
+        "Count 179694532470",  # twelve digits are a number
+        "Build 0123456789abcdef",
+        "Hash 001A2B3C4D5E6",
         "Ratio 16:9",
         "F07D82501400F482",
         "0x18FEF800",
@@ -408,11 +451,9 @@ def test_multi_packet_announcements_are_kept():
 
 def test_decoded_position_is_hidden():
     """A profile can decode a position. Its values go the way of its frame."""
-    position = "00E1F50500A3E111"
-    eec1 = "F07D82DC2E00F482"
     selected = {"can.can1.j1939.spn584", "can.can1.j1939.spn190"}
-    values, frames = _decoded("j1939", [(65267, position)], selected, _position_decoder())
-    more_values, more_frames = _decoded("j1939", [(61444, eec1)], selected)
+    values, frames = _decoded("j1939", [(65267, POSITION)], selected, _position_decoder())
+    more_values, more_frames = _decoded("j1939", [(61444, EEC1)], selected)
     assert values["can.can1.j1939.spn584"] is not None  # the decoder does report it
     assert frames[0]["spns"]
 
@@ -424,30 +465,15 @@ def test_decoded_position_is_hidden():
     assert shown[1] == more_frames[0]
 
 
-class _HistoryCoordinator(_CoordinatorStub):
-    """Recorded frames and the report on them, as the coordinator provides them."""
-
-    def __init__(self, frames, decoder):
-        super().__init__(diagnostics={}, data={})
-        self.can_catalogue = CANFrameCatalogue()
-        self.can_catalogue.record("can1", frames, NOW)
-        self._decoder = decoder
-
-    def describe_undecoded_can(self, port_id):
-        return undecoded_report(
-            self.can_catalogue.frames_for(port_id), self.can_catalogue.last_seen(port_id), self._decoder
-        )
-
-
 def test_undecoded_report_hides_identity_and_position():
-    frames = [
+    recorded = [
         {"id": _can_id(65260), "data": SECRET},  # VIN: a PGN the decoder does not know
-        {"id": _can_id(65267), "data": "00E1F50500A3E111"},  # position: the longitude is not decoded
+        {"id": _can_id(65267), "data": POSITION},  # position: the longitude is not decoded
         {"id": _can_id(129025), "data": SECRET},  # NMEA 2000 position
         {"id": _can_id(ORDINARY_PGN), "data": ORDINARY},
         {"id": 0x123, "data": ORDINARY},
     ]
-    coordinator = _HistoryCoordinator(frames, _position_decoder())
+    coordinator = _PortCoordinator({}, [], _position_decoder(), recorded)
     report = coordinator.describe_undecoded_can("can1")
     # The report does hold what must not be shown
     assert [(item["pgn"], item["samples"]) for item in report["unknown_standard_pgns"]] == [
@@ -456,7 +482,7 @@ def test_undecoded_report_hides_identity_and_position():
     ]
     (position,) = report["undecoded_bits_in_known_pgns"]
     assert position["pgn"] == 65267
-    assert position["samples"] == {"0x00": "00E1F50500A3E111"}
+    assert position["samples"] == {"0x00": POSITION}
     assert position["fields"][0]["raw_values"] == {"0x00": 0x11E1A300}
     assert report["not_j1939"][0]["samples"] == {"0x00": SECRET}
 
@@ -470,3 +496,167 @@ def test_undecoded_report_hides_identity_and_position():
         {**report["not_j1939"][0], "samples": REDACTED},
         report["not_j1939"][1],  # an 11-bit ID: no PGN says what it is
     ]
+
+
+def _own_numbers_decoder():
+    """Signals as a profile may define them: the longitude under a number of
+    its own, and the VIN read from a proprietary message."""
+    position = PGNDefinition(pgn=65267, name="Vehicle Position", acronym="VP", length=8, spns=(520585,))
+    longitude = SPNDefinition(
+        spn=520585,
+        name="Longitude",
+        pgn=65267,
+        start_byte=5,
+        start_bit=1,
+        bit_length=32,
+        resolution=1e-7,
+        offset=-210,
+        unit="deg",
+    )
+    identity = PGNDefinition(pgn=65280, name="Maker's Identity", acronym="MI", length=8, spns=(237, 520001))
+    vin = SPNDefinition(
+        spn=237, name="VIN", pgn=65280, start_byte=1, start_bit=1, bit_length=8, resolution=1, offset=0, unit=""
+    )
+    mode = SPNDefinition(
+        spn=520001, name="Mode", pgn=65280, start_byte=2, start_bit=1, bit_length=8, resolution=1, offset=0, unit=""
+    )
+    return J1939Decoder(
+        pgn_database={**PGN_DATABASE, 65267: position, 65280: identity},
+        spn_database={**SPN_DATABASE, 520585: longitude, 237: vin, 520001: mode},
+    )
+
+
+def test_a_signal_of_a_hidden_message_is_hidden_under_any_number():
+    """The decoder says which message a signal is read from."""
+    decoder = _own_numbers_decoder()
+    longitude, speed = "can.can1.j1939.spn520585", "can.can1.j1939.spn190"
+    values, frames = _decoded("j1939", [(65267, POSITION), (61444, EEC1)], {longitude, speed}, decoder)
+    assert values[longitude] is not None and values[speed] is not None  # both are decoded
+
+    result = _run(_PortCoordinator(values, frames, decoder), {CONF_DEVICE_ID: DEVICE})
+    assert result["current_values"] == {longitude: REDACTED, speed: values[speed]}
+
+    # A value is kept from an earlier payload: hidden without its frame too
+    result = _run(_PortCoordinator(values, [], decoder), {CONF_DEVICE_ID: DEVICE})
+    assert result["current_values"] == {longitude: REDACTED, speed: values[speed]}
+
+
+@pytest.mark.parametrize("decoder", [None, "broken"])
+def test_a_port_without_a_usable_decoder_still_downloads(decoder):
+    """A raw port has no decoder, and nothing here may stop the download."""
+    data = {"can.can1.j1939.spn190": 1500.0, "can.can2.j1939.spn190": 1400.0}
+    assert _run(_PortCoordinator(data, [], decoder), {CONF_DEVICE_ID: DEVICE})["current_values"] == data
+
+
+def test_a_frame_that_a_hidden_signal_is_read_from_is_hidden():
+    """A profile reads the VIN from a proprietary message: the message goes with it."""
+    decoder = _own_numbers_decoder()
+    vin, mode = "can.can1.j1939.spn237", "can.can1.j1939.spn520001"
+    values, frames = _decoded("j1939", [(65280, SECRET), (61444, EEC1)], {vin, mode}, decoder)
+    assert set(frames[0]["spns"]) == {"237", "520001"}
+
+    result = _run(_PortCoordinator(values, frames, decoder), {CONF_DEVICE_ID: DEVICE})
+
+    assert result["current_values"] == {vin: REDACTED, mode: values[mode]}
+    shown = result["can_bus"]["can1"]["frames"]
+    assert shown[0] == {**frames[0], "data": REDACTED, "spns": REDACTED}
+    assert shown[1] == frames[1]
+
+
+def test_port_settings_are_kept():
+    """The settings are keyed by port, and one port is called ``gps``."""
+    port_configs = serialize_port_configs(build_default_port_configs({"can1": True, "gps": True}))
+    assert "gps" in port_configs
+    result = _download({CONF_DEVICE_ID: DEVICE, CONF_PORT_CONFIGS: port_configs}, {})
+    assert result["config"]["port_configs"] == port_configs
+
+
+def test_an_ordinary_download_is_not_changed():
+    """Only the device ID and the topic are private here, so nothing else may change."""
+    received = [
+        {"id": 0x0CF00400, "data": EEC1},
+        {"id": 0x18FECA00, "data": "C0FF00000000FFFF"},  # DM1, no fault
+        {"id": 0x18FF1C00, "data": "C1FFFFFFFFFFFFFF"},  # proprietary B
+        {"id": 0x18EF0027, "data": "0102030405060708"},  # proprietary A
+        {"id": 0x1CECFF00, "data": "200E0002FFCAFE00"},  # TP.CM announcing DM1
+        {"id": _can_id(ORDINARY_PGN), "data": ORDINARY},
+        {"id": 0x123, "data": "0011223344556677"},
+    ]
+    selected = [
+        "internal.main.vin",
+        "can.can1.j1939.spn190",
+        "can.can1.j1939.dm1.active_fault",
+        f"can.can1.j1939.raw.{ORDINARY_PGN}",
+    ]
+    decoder, _ = get_can_protocol("j1939").build_decoder([])
+    values, frames = _decoded_frames("j1939", received, selected, decoder)
+    values["internal.main.vin"] = 28.1
+    values["internal.main.state"] = "2026-01-02T05:55:26+00:00 started"
+    assert len(values) == 5 and len(frames) == len(received)
+    coordinator = _PortCoordinator(values, frames, decoder, received)
+    port_configs = serialize_port_configs(build_default_port_configs({"internal": True, "can1": True}))
+    entry_data = {
+        CONF_DEVICE_ID: DEVICE,
+        CONF_DEVICE_NAME: "Port engine room",
+        CONF_MQTT_TOPIC: "site/quad/data",
+        CONF_SELECTED_SIGNALS: selected,
+        CONF_PORT_CONFIGS: port_configs,
+    }
+
+    result = _run(coordinator, entry_data)
+
+    assert result["config"] == {
+        "device_id": REDACTED,
+        "device_name": "Port engine room",
+        "mqtt_topic": REDACTED,
+        "selected_signals": selected,
+        "port_configs": port_configs,
+    }
+    assert result["current_values"] == values
+    assert result["can_bus"]["can1"]["frames"] == frames
+    history = result["can_frame_history"]["can1"]
+    assert history["undecoded"] == coordinator.describe_undecoded_can("can1")
+    assert history["undecoded"]["unknown_standard_pgns"]  # the report is not empty
+    del result["config"]
+    assert REDACTED not in str(result)
+
+
+def test_a_device_id_made_of_hex_digits_is_not_searched_for_in_can_data():
+    device = "FEDF"  # also in the PGN and the CAN ID of the frame below
+    data = "00FEDF7800FFFFFF"
+    raw_key = f"can.can1.j1939.raw.{ORDINARY_PGN}"
+    received = [{"id": _can_id(ORDINARY_PGN), "data": data}, {"id": 0x123, "data": data}]
+    decoder, _ = get_can_protocol("j1939").build_decoder([])
+    values, frames = _decoded_frames("j1939", received, {raw_key}, decoder)
+    assert (frames[0]["pgn_hex"], frames[0]["can_id_hex"]) == ("0xFEDF", "0x18FEDF00")
+    coordinator = _PortCoordinator(values, frames, decoder, received)
+
+    result = _run(coordinator, {CONF_DEVICE_ID: device, CONF_DEVICE_NAME: f"Quad {device}"})
+
+    assert result["config"]["device_name"] == f"Quad {REDACTED}"  # it is searched for in text
+    assert result["current_values"] == {raw_key: data}
+    assert result["can_bus"]["can1"]["frames"] == frames
+    assert result["can_frame_history"]["can1"]["undecoded"] == coordinator.describe_undecoded_can("can1")
+
+
+def test_a_short_frame_is_not_taken_for_an_address():
+    """Six bytes of CAN data are twelve hex digits, as a MAC address is."""
+    data = "001A2B3C4D5E"
+    raw_key = f"can.can1.nmea2000.raw.{ORDINARY_PGN}"
+    values, frames = _decoded("nmea2000", [(ORDINARY_PGN, data)], {raw_key})
+    result = _download({CONF_DEVICE_ID: DEVICE}, values, frames)
+    assert result["current_values"] == {raw_key: data}
+    assert result["can_bus"]["can1"]["frames"] == frames
+
+
+def test_keys_that_read_the_same_once_redacted_keep_their_values():
+    data = {
+        f"event.{DEVICE}.last": "one",
+        f"event.{DEVICE.lower()}.last": "two",
+        f"event.{DEVICE.title()}.last": "three",
+    }
+    assert _download({CONF_DEVICE_ID: DEVICE}, data)["current_values"] == {
+        f"event.{REDACTED}.last": "one",
+        f"event.{REDACTED}.last (2)": "two",
+        f"event.{REDACTED}.last (3)": "three",
+    }
