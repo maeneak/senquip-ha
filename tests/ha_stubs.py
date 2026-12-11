@@ -138,8 +138,9 @@ class DeviceInfo(dict):
 class DeviceRegistry:
     """Stub device registry; ``devices`` maps device id to a device object.
 
-    ``async_get_or_create`` finds a device by its identifiers, as Home
-    Assistant does, and gives a new one the next ``device-id-<n>``. An ID is
+    ``async_get_or_create`` finds a device that shares an identifier and
+    gives it the fields passed, as Home Assistant does; a new one gets the
+    next ``device-id-<n>``. An ID is
     never given twice, also after ``clear``. ``tests/conftest.py`` clears the
     registry around every test.
     """
@@ -156,7 +157,9 @@ class DeviceRegistry:
 
     def async_get_or_create(self, *, config_entry_id, identifiers, **fields):
         for device in self.devices.values():
-            if getattr(device, "identifiers", None) == identifiers:
+            if getattr(device, "identifiers", set()) & identifiers:
+                for name, value in fields.items():
+                    setattr(device, name, value)
                 return device
         self._created += 1
         device = SimpleNamespace(

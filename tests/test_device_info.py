@@ -28,6 +28,7 @@ from custom_components.senquip.const import (
 )
 from custom_components.senquip.sensor import SenquipDM1FaultHistorySensor
 from tests.ha_stubs import DEVICE_REGISTRY, ConfigEntry, Store
+from tests.ha_stubs import DeviceInfo as _UnknownShape
 
 DEVICE = "HE8EV12LF"
 NAME = "Starboard Senquip Quad"
@@ -111,25 +112,33 @@ def _mqtt_client(monkeypatch):
 
 
 @pytest.fixture(
-    params=[_TypedDictOf2026_8, _TypedDictFrom2026_9, _DataclassFrom2026_11],
-    ids=["2026.8", "2026.9", "2026.11"],
+    params=[_TypedDictOf2026_8, _TypedDictFrom2026_9, _DataclassFrom2026_11, _UnknownShape],
+    ids=["2026.8", "2026.9", "2026.11", "unknown"],
 )
 def with_via_device_id(request, monkeypatch):
-    """A Home Assistant whose DeviceInfo takes `via_device_id`."""
+    """A Home Assistant that is not known to need `via_device`.
+
+    `unknown` is a DeviceInfo that is neither a dataclass nor a TypedDict
+    (here the test stub): a later core must not get the key that loses entities.
+    """
     monkeypatch.setattr(device, "DeviceInfo", request.param)
 
 
+@pytest.fixture
+def before_2026_8(monkeypatch):
+    """A Home Assistant whose DeviceInfo only has `via_device`."""
+    monkeypatch.setattr(device, "DeviceInfo", _TypedDictBefore2026_8)
+
+
 class TestLinkToTheSenquip:
-    def test_before_2026_8_the_link_is_the_identifier(self, monkeypatch):
-        monkeypatch.setattr(device, "DeviceInfo", _TypedDictBefore2026_8)
+    def test_before_2026_8_the_link_is_the_identifier(self, before_2026_8):
         info = device.port_device_info(DEVICE, NAME, "can2", "device-id-1")
         assert info["via_device"] == (DOMAIN, DEVICE)
         assert "via_device_id" not in info
 
-    def test_the_test_stub_counts_as_an_old_home_assistant(self):
-        info = device.port_device_info(DEVICE, NAME, "can2", "device-id-1")
+    def test_before_2026_8_the_link_needs_no_registry_id(self, before_2026_8):
+        info = device.port_device_info(DEVICE, NAME, "can2", None)
         assert info["via_device"] == (DOMAIN, DEVICE)
-        assert "via_device_id" not in info
 
     def test_from_2026_8_the_link_is_the_registry_id(self, with_via_device_id):
         info = device.port_device_info(DEVICE, NAME, "can2", "device-id-1")
@@ -175,7 +184,7 @@ class TestDeviceOfASignal:
     def test_device(self, signal_key, identifier):
         info = device.signal_device_info(signal_key, DEVICE, NAME, "device-id-1")
         assert info["identifiers"] == {(DOMAIN, identifier)}
-        assert ("via_device" in info) == (identifier != DEVICE)
+        assert info.get("via_device_id") == ("device-id-1" if identifier != DEVICE else None)
 
 
 PLATFORM_MODULES = {"sensor": sensor, "binary_sensor": binary_sensor}
@@ -249,10 +258,20 @@ class TestRegisteringTheSenquip:
         )
 
     def test_registering_again_gives_the_same_device(self):
-        assert device.async_register_base_device(None, _entry()) == (
-            device.async_register_base_device(None, _entry())
-        )
-        assert len(DEVICE_REGISTRY.devices) == 1
+        registry_id = device.async_register_base_device(None, _entry())
+        renamed = _entry()
+        renamed.data[CONF_DEVICE_NAME] = "Renamed Senquip"
+
+        assert device.async_register_base_device(None, renamed) == registry_id
+        assert list(DEVICE_REGISTRY.devices) == [registry_id]
+        assert DEVICE_REGISTRY.devices[registry_id].name == "Renamed Senquip"
+
+    def test_an_entry_without_a_name_is_not_a_registry_refusal(self, caplog):
+        entry = _entry()
+        del entry.data[CONF_DEVICE_NAME]
+        with pytest.raises(KeyError):
+            device.async_register_base_device(None, entry)
+        assert "Could not register the Senquip" not in caplog.text
 
     def test_setup_registers_it_once_before_the_platforms(self):
         """`via_device_id` must name a device that is already in the registry."""
@@ -321,7 +340,7 @@ class TestPlatformEntities:
             DEVICE_REGISTRY.devices
         )
 
-    def test_old_home_assistant_keeps_the_identifier_link(self):
+    def test_old_home_assistant_keeps_the_identifier_link(self, before_2026_8):
         for entity in _set_up().entities:
             info = entity._attr_device_info
             assert "via_device_id" not in info
