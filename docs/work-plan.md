@@ -38,13 +38,17 @@ Added in 0.12.1:
 
 - [x] **Transmission oil pressure scale.** The gearbox read 4.6 bar where the engine display shows about 16. The base table decoded SPN 127 at 4 kPa per bit, the engine oil pressure scale, where J1939 and the engine maker give 16. The same frames now read about 18 bar; the difference from the display is not explained yet. Two more errors turned up when the rest of the table was compared with the maker's document: particulate trap inlet pressure (SPN 81) had the wrong scale, and exhaust gas temperature (SPN 173) was read one byte early. Neither is sent on the installation the table was checked against.
 
+Found later and still open:
+
+- [ ] **A text value breaks its sensor.** A payload value that is text gets a sensor with a numeric state class, unless it is one of the known ones (IP address, device state). Home Assistant refuses the state, so the sensor stays unavailable and an error is logged on every payload. On 2024.8.3 the error also leaves the message handler and ends that payload's update early; 2026.12.2 logs it per sensor and carries on. Found while running the diagnostics download in a real core with a text parameter selected.
+
 Investigated and not planned:
 
 - **Grace period for a CAN port missing from one payload.** The review suggested one. About 3,000 captured payloads with engines running contain no single-payload gap; every gap was a real power-down or a Senquip outage. A grace period would only delay the moment sensors go unavailable. Revisit if a capture ever shows a single-payload gap.
 
 ## Phase 2: safe to publish
 
-- [x] **Redact the diagnostics download.** Device ID, MQTT topic, IP addresses and position. Also the content of J1939 messages that identify an engine or an ECU.
+- [x] **Redact the diagnostics download.** Device ID, MQTT topic, addresses and position. Also the content of CAN messages that identify an engine, an ECU or a vessel or give a position, and all multi-packet data.
 - [x] **Repository contents.** The diagnostics download and the raw payloads are removed. Real device IDs and addresses in the tests and the dev tools are replaced with made-up ones. The third-party documents are still to be decided, see above.
 - [x] **Licence file.** The README says MIT; there is no licence file.
 - [x] **Manifest.** Add `issue_tracker` and `integration_type`, and point `documentation` at this repository.

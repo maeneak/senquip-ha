@@ -24,39 +24,103 @@ _LOGGER = logging.getLogger(__name__)
 
 REDACTED = "**REDACTED**"
 
-# Values that say which Senquip this is, where it is or how to reach it. A
-# download is often posted in a public issue.
-_PRIVATE_NAMES = frozenset(
+# A download is often posted in a public issue, so everything in it that says
+# which Senquip this is, where it is or how to reach it is replaced.
+
+# Keys whose value is private, by full name
+_PRIVATE_KEYS = frozenset({"device_id", "mqtt_topic"})
+# ...and by a word in the name: ``wifi_ip``, ``gps_lat``, ``gsm_ccid``. A signal
+# key is judged by its last part, so ``internal.main.wifi_ip`` is ``wifi_ip``
+_PRIVATE_WORDS = frozenset(
     {
-        "device_id",
         "deviceid",
-        "mqtt_topic",
+        # addresses and networks
         "ip",
-        "lat",
-        "lon",
-        "latitude",
-        "longitude",
-        "imei",
-        "iccid",
-        "imsi",
+        "ipv4",
+        "ipv6",
         "mac",
+        "addr",
         "ssid",
         "bssid",
+        "apn",
+        # modem and SIM
+        "imei",
+        "imsi",
+        "iccid",
+        "ccid",
+        # position
+        "gps",
+        "gnss",
+        "lat",
+        "lon",
+        "lng",
+        "latitude",
+        "longitude",
+        "position",
+        "location",
     }
 )
-_PRIVATE_SUFFIXES = tuple(
-    f"_{name}" for name in sorted(_PRIVATE_NAMES - {"device_id", "deviceid", "mqtt_topic"})
-)
-_PRIVATE_PREFIX = "gps_"
-_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+_WORD_BREAK = re.compile(r"[^a-z0-9]+")
 
-# Messages that identify a vehicle or a component. J1939: address claimed (the
-# ECU's NAME), ECU identification, component identification and the VIN.
-# NMEA 2000: product and configuration information, which carry serial numbers.
-_IDENTITY_PGNS = frozenset({60928, 64965, 65259, 65260, 126996, 126998})
-_TP_CM_PGN = 60416
-_TP_DT_PGN = 60160
-_FRAME_CONTENT_KEYS = frozenset({"data", "sample", "samples", "spns"})
+# Addresses inside text, such as an event message
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+_MAC = re.compile(r"(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5,}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])")
+_HEX_GROUPS = r"[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*"
+# Written in full (eight groups) or with "::". A time of day has neither
+_IPV6 = re.compile(
+    r"(?<![\w:.])(?:"
+    r"(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}"
+    rf"|{_HEX_GROUPS}::(?:{_HEX_GROUPS})?"
+    rf"|::{_HEX_GROUPS}"
+    r")(?![\w:])"
+)
+
+# CAN messages whose content is hidden. The numbers are PGNs.
+_HIDDEN_PGNS = frozenset(
+    {
+        # J1939 identity: address claimed and commanded address (the ECU's
+        # NAME), ECU identification, driver's identification, component
+        # identification, VIN
+        60928,
+        65240,
+        64965,
+        65131,
+        65259,
+        65260,
+        # NMEA 2000 identity: product and configuration information
+        126996,
+        126998,
+        # J1939 vehicle position
+        65267,
+        # NMEA 2000 position: rapid update, GNSS, man overboard
+        129025,
+        129029,
+        127233,
+        # NMEA 2000 navigation: destination, route and waypoints
+        129284,
+        129285,
+        130074,
+        # NMEA 2000 AIS and DSC: positions, vessel names, call signs, MMSI
+        129038,
+        129039,
+        129040,
+        129041,
+        *range(129792, 129811),
+        # J1939 multi-packet data (TP.DT, ETP.DT). A Senquip payload holds one
+        # packet per CAN ID, so what it belongs to cannot be told: it may be
+        # part of a VIN
+        60160,
+        50944,
+    }
+)
+# J1939 signals with the same content, when a profile decodes them: VIN,
+# latitude, longitude, make, model, serial number, the ECU's part number,
+# serial number, location, type and manufacturer
+_HIDDEN_SPNS = frozenset({237, 584, 585, 586, 587, 588, 2901, 2902, 2903, 2904, 4304})
+# What a frame record or an undecoded-data report holds of a message's content
+_FRAME_CONTENT_KEYS = frozenset({"data", "samples", "spns", "fields"})
+_RAW_SIGNAL_KEY = re.compile(r"\.raw\.(\d+)$")
+_SPN_SIGNAL_KEY = re.compile(r"\.spn(\d+)$")
 
 
 async def async_get_config_entry_diagnostics(
@@ -119,81 +183,54 @@ def _device_id_pattern(device_id: Any) -> re.Pattern[str] | None:
     return re.compile(re.escape(device_id.strip()), re.IGNORECASE)
 
 
+def _is_hidden_pgn(pgn: Any) -> bool:
+    """True for the PGN of a message whose content is hidden."""
+    if isinstance(pgn, str) and pgn.isdecimal():
+        pgn = int(pgn)
+    return isinstance(pgn, int) and pgn in _HIDDEN_PGNS
+
+
 def _is_private_key(key: Any) -> bool:
-    """True for a key whose value is private. Signal keys are judged by their
-    last part: ``internal.main.wifi_ip`` is ``wifi_ip``."""
-    name = str(key).rsplit(".", 1)[-1].lower()
-    return (
-        name in _PRIVATE_NAMES
-        or name.startswith(_PRIVATE_PREFIX)
-        or name.endswith(_PRIVATE_SUFFIXES)
-    )
+    """True for a key whose value is private."""
+    text = str(key).lower()
+    if (match := _RAW_SIGNAL_KEY.search(text)) is not None:
+        return _is_hidden_pgn(match.group(1))
+    if (match := _SPN_SIGNAL_KEY.search(text)) is not None:
+        return int(match.group(1)) in _HIDDEN_SPNS
+    name = text.rsplit(".", 1)[-1]
+    return name in _PRIVATE_KEYS or not _PRIVATE_WORDS.isdisjoint(_WORD_BREAK.split(name))
 
 
 def _redact_text(text: str, device_id: re.Pattern[str] | None) -> str:
-    text = _IPV4.sub(REDACTED, text)
+    for pattern in (_IPV4, _MAC, _IPV6):
+        text = pattern.sub(REDACTED, text)
     if device_id is not None:
         text = device_id.sub(REDACTED, text)
     return text
 
 
-def _announced_pgn(frame: dict[str, Any]) -> int | None:
-    """PGN that a transport protocol connection message says will follow."""
-    try:
-        data = bytes.fromhex(frame["data"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    return int.from_bytes(data[5:8], "little") if len(data) >= 8 else None
-
-
-def _identity_transfers(frames: list[Any]) -> set[Any]:
-    """Source addresses whose multi-packet data must be hidden: the source
-    announced an identity message, or nothing says what it is sending."""
-    announced: dict[Any, int | None] = {}
-    senders: set[Any] = set()
-    for frame in frames:
-        if not isinstance(frame, dict):
-            continue
-        source = frame.get("source_address")
-        if frame.get("pgn") == _TP_CM_PGN:
-            announced[source] = _announced_pgn(frame)
-        elif frame.get("pgn") == _TP_DT_PGN:
-            senders.add(source)
-    return {
-        source
-        for source in senders
-        if announced.get(source) is None or announced[source] in _IDENTITY_PGNS
-    }
-
-
-def _redact(value: Any, device_id: re.Pattern[str] | None, hide_content: bool = False) -> Any:
+def _redact(value: Any, device_id: re.Pattern[str] | None) -> Any:
     """Copy ``value`` without the device ID, MQTT topic, addresses, position
-    or the content of J1939 identity messages."""
+    or the content of CAN messages that carry an identity or a position.
+
+    A value under a private key is replaced whole, whatever it holds. An unset
+    value (``None`` or ``""``) stays as it is, so the download still shows that
+    it was unset.
+    """
     if isinstance(value, dict):
-        identity = hide_content or value.get("pgn") in _IDENTITY_PGNS
+        hidden = _is_hidden_pgn(value.get("pgn"))
         redacted: dict[Any, Any] = {}
         for key, item in value.items():
-            if isinstance(key, str):
-                key = _redact_text(key, device_id)
+            shown_key = _redact_text(key, device_id) if isinstance(key, str) else key
             if item is None or item == "":
-                redacted[key] = item
-            elif _is_private_key(key) or (identity and key in _FRAME_CONTENT_KEYS):
-                redacted[key] = REDACTED
+                redacted[shown_key] = item
+            elif _is_private_key(key) or (hidden and key in _FRAME_CONTENT_KEYS):
+                redacted[shown_key] = REDACTED
             else:
-                redacted[key] = _redact(item, device_id)
+                redacted[shown_key] = _redact(item, device_id)
         return redacted
     if isinstance(value, (list, tuple)):
-        hidden = _identity_transfers(list(value))
-        return [
-            _redact(
-                item,
-                device_id,
-                hide_content=isinstance(item, dict)
-                and item.get("pgn") == _TP_DT_PGN
-                and item.get("source_address") in hidden,
-            )
-            for item in value
-        ]
+        return [_redact(item, device_id) for item in value]
     if isinstance(value, str):
         return _redact_text(value, device_id)
     return value

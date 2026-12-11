@@ -50,7 +50,7 @@ The integration subscribes to MQTT telemetry, supports protocol-based CAN decodi
 - Setup says why it could not read a Senquip (0.12.0): already set up, no message on the topic, MQTT not set up, or a message that is not Senquip data. A message without a device ID is refused. `Configure` waits for this Senquip's own message, and says so when the topic only carries another Senquip's. Earlier versions reported these as `No data was received within 60 seconds`
 - Adding a Senquip before the MQTT integration is set up no longer freezes Home Assistant (0.12.0). Earlier versions retried discovery without end, and Home Assistant stopped responding until it was restarted
 - A batched message uses its newest payload, and a payload from another Senquip on the same topic is ignored with one warning in the log (0.12.0)
-- The diagnostics download hides the device ID, MQTT topic, addresses and position (0.12.1). See [Diagnostics](#diagnostics)
+- The diagnostics download hides the device ID, MQTT topic, addresses, position and the CAN messages that carry an identity or a position (0.12.1). See [Diagnostics](#diagnostics)
 - `Transmission Oil Pressure` reads four times higher, which is correct (0.12.1). It was decoded on the engine oil pressure scale, so a gearbox at about 18 bar showed 4.6 bar. History recorded before the update keeps the old figures. `Particulate Trap Inlet Pressure` had the wrong scale too, and `Exhaust Gas Temperature` was read one byte early
 - Profile overlays for CAN protocols via `custom_components/senquip/can_profiles/`
 - Options flow to rediscover and reconfigure protocols/signals without removing the integration (see [Changing signals later](#changing-signals-later))
@@ -245,11 +245,12 @@ Diagnostics payload includes:
 From 0.12.1 the download can be posted in a public issue. These are replaced with `**REDACTED**`:
 
 - The device ID, wherever it is written, and the MQTT topic
-- IP addresses, and values whose key names an address or a network (`wifi_ip`, `mac`, `ssid`, `imei` and similar)
-- Position: every `gps_` value, latitude and longitude
-- The content of messages that identify an engine or an ECU. J1939: address claimed, ECU identification, component identification and the VIN. NMEA 2000: product and configuration information. Multi-packet J1939 data is hidden too, unless its sender announced another message
+- IP and MAC addresses, wherever they are written, and every value whose key names an address, a network, a modem or a SIM (`wifi_ip`, `eth_mac`, `wifi_ssid`, `gsm_imei`, `gsm_ccid` and similar)
+- Position: every value whose key names it (`gps_lat`, `gps_speed`, `latitude`, `location` and similar)
+- The content of CAN messages that identify an engine, an ECU or a vessel, or give a position. J1939: address claimed, commanded address, ECU identification, driver's identification, component identification, the VIN and vehicle position. NMEA 2000: product and configuration information, position, navigation and waypoints, man overboard, AIS and DSC
+- All multi-packet J1939 data. The integration receives one packet of a message at a time, so it cannot tell part of a fault list from part of a VIN. What each sender announced is kept
 
-The device name is kept. Read the file before posting it if the name, an event message or a custom parameter holds something private.
+The device name is kept. So is every CAN message not listed above, among them proprietary messages and messages with an 11-bit ID. Read the file before posting it if the name, an event message, a custom parameter or such a message holds something private.
 
 ## Debugging
 
