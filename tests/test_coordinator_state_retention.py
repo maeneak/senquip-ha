@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from custom_components.senquip.__init__ import SenquipDataCoordinator
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
+    HELD_TOTAL_RISES,
     SensorMeta,
     SensorStateClass,
 )
@@ -401,3 +403,62 @@ def test_total_held_through_an_absent_port():
     stub.reading = 48210.0
     coordinator._handle_message(_can_message())
     assert coordinator.data[stub.KEY] == 48210.5
+
+
+def _feed(coordinator, stub, readings) -> list[float | None]:
+    """Send one payload per reading; return what the sensor showed after each."""
+    shown = []
+    for reading in readings:
+        stub.reading = reading
+        coordinator._handle_message(_can_message())
+        shown.append(coordinator.data.get(stub.KEY))
+    return shown
+
+
+def test_lower_total_that_keeps_counting_is_taken_as_the_real_count(caplog):
+    """A corrected or replaced ECU, 4% lower: not held at the old figure for
+    the hundreds of hours it would take to pass it."""
+    coordinator, stub = _total_coordinator()
+    lower = [4800.0 + 0.5 * step for step in range(HELD_TOTAL_RISES + 1)]
+
+    with caplog.at_level(logging.WARNING):
+        shown = _feed(coordinator, stub, [5000.0, None, *lower, lower[-1] + 0.5])
+
+    assert shown[2:-2] == [5000.0] * HELD_TOTAL_RISES  # held while it might catch up
+    assert shown[-2] == lower[-1]  # the tenth rise: the lower count is real
+    assert shown[-1] == lower[-1] + 0.5
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert stub.KEY in warnings[0].getMessage()
+
+
+def test_lower_total_that_stands_still_stays_held():
+    """Ignition on, engine stopped: the count does not move, nor does the sensor."""
+    coordinator, stub = _total_coordinator()
+    shown = _feed(coordinator, stub, [5000.0, None] + [4999.5] * (HELD_TOTAL_RISES * 3))
+    assert set(shown[2:]) == {5000.0}
+
+
+def test_lower_total_that_catches_up_is_never_taken_early():
+    coordinator, stub = _total_coordinator()
+    shown = _feed(coordinator, stub, [5000.0, None, 4999.0, 4999.5, 5000.0, 5000.5])
+    assert shown[2:] == [5000.0, 5000.0, 5000.0, 5000.5]
+    assert coordinator._lower_totals == {}
+
+
+def test_rises_are_counted_afresh_for_each_hold():
+    """Nine rises, caught up, then another dip: the count starts again."""
+    coordinator, stub = _total_coordinator()
+    first = [4990.0 + step for step in range(HELD_TOTAL_RISES)]  # nine rises
+    second = [5009.0 + 0.1 * step for step in range(HELD_TOTAL_RISES)]  # nine more
+    shown = _feed(coordinator, stub, [5000.0, None, *first, 5010.0, None, *second])
+    assert set(shown[2 : 2 + len(first)]) == {5000.0}
+    assert set(shown[-len(second) :]) == {5010.0}
+
+
+def test_a_falling_lower_total_starts_the_count_again():
+    coordinator, stub = _total_coordinator()
+    rising = [4800.0 + step for step in range(HELD_TOTAL_RISES)]  # nine rises
+    shown = _feed(coordinator, stub, [5000.0, None, *rising, 4799.0, 4799.5])
+    assert set(shown[2:]) == {5000.0}
+

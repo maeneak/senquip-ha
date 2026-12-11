@@ -112,13 +112,27 @@ def test_not_running_with_the_ecu_on_and_the_engine_stopped():
     assert coordinator.is_engine_running("can1") is False
 
 
-def test_a_payload_without_engine_speed_keeps_the_last_answer():
+def test_data_without_engine_speed_means_stopped_once_a_speed_was_seen():
+    """The engine's ECU has gone quiet while another keeps the bus alive."""
     coordinator = _coordinator()
-    _send(coordinator, can1=[EEC1_0_RPM, ET1])
+    _send(coordinator, can1=[EEC1_1845_RPM, ET1])
     _send(coordinator, can1=[ET1])
+    assert coordinator.is_can_port_available("can1") is True
     assert coordinator.is_engine_running("can1") is False
 
+    _send(coordinator, can1=[EEC1_1845_RPM, ET1])
+    assert coordinator.is_engine_running("can1") is True
+
+
+def test_speed_not_available_means_stopped_once_a_speed_was_seen():
+    coordinator = _coordinator()
     _send(coordinator, can1=[EEC1_1845_RPM])
+    _send(coordinator, can1=[EEC1_SPEED_NOT_AVAILABLE, ET1])
+    assert coordinator.is_engine_running("can1") is False
+
+
+def test_j1939_port_that_never_reports_a_speed_runs_while_it_has_data():
+    coordinator = _coordinator()
     _send(coordinator, can1=[ET1])
     assert coordinator.is_engine_running("can1") is True
 
@@ -130,13 +144,22 @@ def test_not_running_once_the_port_goes_quiet():
     assert coordinator.is_engine_running("can1") is False
 
 
-def test_quiet_port_forgets_the_last_answer():
-    """Back with data but no speed yet: no stale 'stopped' from before the gap."""
+def test_port_back_without_a_speed_is_not_running():
+    """Running before the gap, back with data but no engine speed: the last
+    answer is not kept, and the port is known to report a speed."""
     coordinator = _coordinator()
-    _send(coordinator, can1=[EEC1_0_RPM])
+    _send(coordinator, can1=[EEC1_1845_RPM])
     _send(coordinator, vin=24.0)
     _send(coordinator, can1=[ET1])
-    assert coordinator.is_engine_running("can1") is True
+    assert coordinator.is_engine_running("can1") is False
+
+
+def test_senquip_back_online_without_a_speed_is_not_running():
+    coordinator = _coordinator()
+    _send(coordinator, can1=[EEC1_1845_RPM])
+    coordinator._mark_device_offline()
+    _send(coordinator, can1=[ET1])
+    assert coordinator.is_engine_running("can1") is False
 
 
 def test_not_running_when_the_senquip_goes_offline():

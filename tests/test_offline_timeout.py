@@ -12,6 +12,7 @@ from custom_components.senquip.const import (
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
     DEVICE_TIMEOUT,
+    DEVICE_TIMEOUT_UNSETTLED_MAX,
 )
 from tests.ha_stubs import ConfigEntry, _MQTTModels
 
@@ -126,6 +127,66 @@ def test_an_older_payload_adds_no_interval(timeouts):
 def test_an_unusable_payload_time_falls_back_to_arrival(timeouts, clock, ts):
     coordinator = _coordinator()
     _send(coordinator, ts=ts, vin=24.0)
-    clock[0] += 120.0
+    clock[0] += 80.0
     _send(coordinator, ts=ts, vin=24.0)
-    assert timeouts[-1] == 360.0
+    assert timeouts[-1] == 240.0
+
+
+# ── Before the interval is known ─────────────────────────────────────────
+
+
+def test_an_outage_measured_first_is_capped(timeouts):
+    """Restart, one message, eight hours without power: not a day's grace."""
+    coordinator = _coordinator()
+    _send(coordinator, ts=1000.0, vin=24.0)
+    _send(coordinator, ts=29800.0, vin=24.0)
+    assert timeouts[-1] == DEVICE_TIMEOUT_UNSETTLED_MAX
+
+    _send(coordinator, ts=29805.0, vin=24.0)
+    assert timeouts[-1] == DEVICE_TIMEOUT  # the shorter of the two intervals
+
+    _send(coordinator, ts=29810.0, vin=24.0)
+    assert timeouts[-1] == DEVICE_TIMEOUT  # three intervals: the median
+
+
+def test_a_very_slow_publisher_is_capped_until_three_intervals(timeouts):
+    """Every ten minutes: five minutes at first, then three intervals."""
+    coordinator = _coordinator()
+    ts = 1000.0
+    for _ in range(3):
+        _send(coordinator, ts=ts, vin=24.0)
+        ts += 600.0
+    assert timeouts[-1] == DEVICE_TIMEOUT_UNSETTLED_MAX
+
+    _send(coordinator, ts=ts, vin=24.0)
+    assert timeouts[-1] == 1800.0
+
+
+def test_an_old_message_delivered_again_does_not_stretch_the_next_interval(timeouts):
+    """Live, a stale copy from an hour ago, live again five seconds on."""
+    coordinator = _coordinator()
+    for ts in (5000.0, 5005.0, 5010.0, 1400.0, 5015.0, 5020.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert list(coordinator._publish_intervals) == [5.0, 5.0, 5.0, 5.0]
+    assert timeouts[-1] == DEVICE_TIMEOUT
+
+
+def test_a_clock_set_back_is_followed(timeouts):
+    """The Senquip lost its time: intervals are measured from the new clock."""
+    coordinator = _coordinator()
+    for ts in (1_800_000_000.0, 1_800_000_060.0, 500.0, 560.0, 620.0, 680.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert list(coordinator._publish_intervals) == [60.0, 60.0, 60.0, 60.0]
+    assert timeouts[-1] == 180.0
+
+
+def test_a_payload_time_too_large_for_a_float_is_ignored(timeouts, clock):
+    coordinator = _coordinator()
+    coordinator._handle_message(
+        _MQTTModels.ReceiveMessage(
+            topic="senquip/DEV1/data",
+            payload='{"deviceid": "DEV1", "vin": 24.0, "ts": ' + "9" * 400 + "}",
+        )
+    )
+    assert coordinator.is_device_online() is True
+    assert timeouts == [DEVICE_TIMEOUT]

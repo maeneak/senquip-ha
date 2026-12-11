@@ -48,6 +48,7 @@ from .const import (
     deserialize_port_configs,
     serialize_port_configs,
 )
+from .payloads import own_payload
 from .signal_keys import normalize_selected_signals
 
 _LOGGER = logging.getLogger(__name__)
@@ -554,21 +555,34 @@ class _DiscoveryError(Exception):
         self.reason = reason
 
 
-async def _async_wait_for_payload(hass: Any, topic: str) -> Any:
-    """Return the first JSON message published on a topic.
+async def _async_wait_for_payload(hass: Any, topic: str, device_id: str | None = None) -> Any:
+    """Return the first usable message published on a topic.
 
-    Raises _DiscoveryError when MQTT is not ready or nothing arrives in time.
+    Without ``device_id`` that is the first JSON message, whatever it holds.
+    With one it is that device's payload (see ``own_payload``): messages from
+    another Senquip, and JSON that is no payload, are passed over.
+
+    Raises _DiscoveryError when MQTT is not ready or nothing usable arrives
+    in time. The reason says what did arrive, if anything.
     """
     received = asyncio.Event()
     payload_holder: dict[str, Any] = {}
+    passed_over: set[str] = set()
 
     @callback
     def on_message(msg: mqtt.models.ReceiveMessage) -> None:
         try:
-            payload_holder["data"] = json.loads(msg.payload)
+            data = json.loads(msg.payload)
         except (json.JSONDecodeError, ValueError):
             _LOGGER.debug("Non-JSON message on %s during discovery", msg.topic)
+            passed_over.add("invalid_payload")
             return
+        if device_id is not None:
+            data, other_id = own_payload(data, device_id)
+            if data is None:
+                passed_over.add("invalid_payload" if other_id is None else "wrong_device")
+                return
+        payload_holder["data"] = data
         received.set()
 
     if not await mqtt.async_wait_for_mqtt_client(hass):
@@ -579,6 +593,9 @@ async def _async_wait_for_payload(hass: Any, topic: str) -> Any:
         async with asyncio.timeout(DISCOVERY_TIMEOUT):
             await received.wait()
     except TimeoutError as err:
+        for reason in ("wrong_device", "invalid_payload"):
+            if reason in passed_over:
+                raise _DiscoveryError(reason) from err
         raise _DiscoveryError("no_data") from err
     finally:
         unsub()
@@ -1197,19 +1214,11 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         )
 
     async def _async_discover(self) -> None:
-        raw_payload = await _async_wait_for_payload(
-            self.hass, self._config_entry.data[CONF_MQTT_TOPIC]
+        # Only this Senquip's own payload: ports and signals must not be
+        # built from another device that publishes on the same topic
+        device_payload = await _async_wait_for_payload(
+            self.hass, self._config_entry.data[CONF_MQTT_TOPIC], str(self._device_id)
         )
-        if isinstance(raw_payload, list):
-            device_payload = raw_payload[0] if raw_payload else None
-            for item in raw_payload:
-                if isinstance(item, dict) and item.get("deviceid") == self._device_id:
-                    device_payload = item
-                    break
-        else:
-            device_payload = raw_payload
-        if not isinstance(device_payload, dict):
-            raise _DiscoveryError("invalid_payload")
 
         self._live_payload = device_payload
         self._load_cached_frames()

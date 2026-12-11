@@ -86,6 +86,23 @@ def test_batch_with_nothing_for_this_device_is_ignored():
     assert coordinator.is_device_online() is False
 
 
+def test_batch_from_another_senquip_alone_is_reported_once(caplog):
+    coordinator = _coordinator()
+    with caplog.at_level(logging.WARNING):
+        _send(coordinator, [{"deviceid": "DEV2", "vin": 12.0}])
+        _send(coordinator, [{"deviceid": "DEV2", "vin": 12.1}])
+    assert len([r for r in caplog.records if "DEV2" in r.getMessage()]) == 1
+
+
+def test_batch_holding_this_devices_item_reports_nothing(caplog):
+    """A shared batch is normal: only a message with nothing for us is worth a warning."""
+    coordinator = _coordinator()
+    with caplog.at_level(logging.WARNING):
+        _send(coordinator, [{"deviceid": "DEV2", "vin": 12.0}, {"deviceid": "DEV1", "vin": 24.0}])
+    assert coordinator.data[VIN] == 24.0
+    assert caplog.records == []
+
+
 # ── Single payloads ──────────────────────────────────────────────────────
 
 
