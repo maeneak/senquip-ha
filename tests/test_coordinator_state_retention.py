@@ -308,3 +308,96 @@ def test_can_port_availability_not_tied_to_selected_can_entities():
 
     assert coordinator.is_can_port_available("can1") is True
     assert coordinator.data["internal.main.vin"] == 28.0
+
+
+# ── Running totals across a port outage ─────────────────────────────────
+
+
+class _TotalProtocolStub:
+    """Stub for one total_increasing signal whose reading can be changed."""
+
+    KEY = "can.can1.j1939.spn250"
+
+    def __init__(self):
+        self.reading: float | None = None
+
+    def decode_runtime(self, _frames, _port_id, _selected_signals, _decoder):
+        if self.reading is None:
+            return {}, [], False
+        return {self.KEY: self.reading}, [], True
+
+    def reset_runtime_state(self, _decoder):
+        pass
+
+    def resolve_signal_meta(self, _signal_key, _decoder):
+        return SensorMeta(
+            name="Engine Total Fuel Used",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            unit="L",
+        )
+
+
+def _total_coordinator() -> tuple[SenquipDataCoordinator, _TotalProtocolStub]:
+    stub = _TotalProtocolStub()
+    coordinator = _build_coordinator([stub.KEY])
+    coordinator._can_runtime = {"can1": (stub, None)}
+    return coordinator, stub
+
+
+def _can_message() -> _MQTTModels.ReceiveMessage:
+    return _message({"deviceid": "DEV1", "can1": [{"id": 1, "data": "00"}]})
+
+
+def test_total_slightly_lower_after_port_outage_shows_the_held_total():
+    """An ECU can come back half a litre lower: the total must not step back."""
+    coordinator, stub = _total_coordinator()
+
+    stub.reading = 48210.5
+    coordinator._handle_message(_can_message())
+
+    # Engine off: the port goes quiet and its values leave the data
+    stub.reading = None
+    coordinator._handle_message(_can_message())
+    assert stub.KEY not in coordinator.data
+
+    stub.reading = 48210.0
+    coordinator._handle_message(_can_message())
+    assert coordinator.data[stub.KEY] == 48210.5
+
+
+def test_total_moves_on_once_the_reading_passes_the_held_total():
+    coordinator, stub = _total_coordinator()
+    for reading in (48210.5, None, 48210.0, 48210.5, 48211.0):
+        stub.reading = reading
+        coordinator._handle_message(_can_message())
+
+    assert coordinator.data[stub.KEY] == 48211.0
+
+
+def test_total_far_lower_after_port_outage_is_a_new_count():
+    """A replaced or reset ECU starts again: that reading is kept."""
+    coordinator, stub = _total_coordinator()
+    for reading in (48210.5, None, 12.0):
+        stub.reading = reading
+        coordinator._handle_message(_can_message())
+
+    assert coordinator.data[stub.KEY] == 12.0
+
+    # ...and it is the new reference for later small drops
+    stub.reading = 11.5
+    coordinator._handle_message(_can_message())
+    assert coordinator.data[stub.KEY] == 12.0
+
+
+def test_total_held_through_an_absent_port():
+    """The port key missing from the payload is the same outage."""
+    coordinator, stub = _total_coordinator()
+    stub.reading = 48210.5
+    coordinator._handle_message(_can_message())
+
+    coordinator._handle_message(_message({"deviceid": "DEV1", "vin": 24.0}))
+    assert stub.KEY not in coordinator.data
+
+    stub.reading = 48210.0
+    coordinator._handle_message(_can_message())
+    assert coordinator.data[stub.KEY] == 48210.5

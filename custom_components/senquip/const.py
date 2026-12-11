@@ -34,7 +34,12 @@ CONF_DEVICE_NAME = "device_name"
 CONF_SELECTED_SIGNALS = "selected_signals"
 CONF_PORT_CONFIGS = "port_configs"
 
+# Seconds without a message before the Senquip is shown offline. A Senquip
+# that publishes less often is given DEVICE_TIMEOUT_INTERVALS of its own
+# interval, measured over the last PUBLISH_INTERVAL_SAMPLES messages
 DEVICE_TIMEOUT = 30
+DEVICE_TIMEOUT_INTERVALS = 3
+PUBLISH_INTERVAL_SAMPLES = 5
 
 # Fired on the HA event bus when a DM1 fault becomes active or clears
 EVENT_DM1_FAULT = "senquip_dm1_fault"

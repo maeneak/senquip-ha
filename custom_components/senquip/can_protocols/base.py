@@ -73,3 +73,9 @@ class CANProtocol(Protocol):
     def reset_runtime_state(self, decoder: Any) -> None:
         """Forget state carried between payloads (device offline / port unavailable)."""
 
+    def engine_speed(self, frames: list[dict[str, Any]], decoder: Any) -> float | None:
+        """Engine speed in rpm from a payload's frames.
+
+        Returns None when the frames carry none, or the protocol cannot tell.
+        """
+

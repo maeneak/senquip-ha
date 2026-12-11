@@ -51,8 +51,8 @@
                 }
             },
             "discovery_failed": {
-                "title": "Discovery Failed",
-                "description": "No data was received within 60 seconds. Ensure the device is powered on and publishing to the specified MQTT topic.",
+                "title": "Discovery failed",
+                "description": "Home Assistant could not read this Senquip. Select Submit to try again.",
                 "data": {}
             }
         },
@@ -60,12 +60,15 @@
             "discovering": "Waiting for data from the device..."
         },
         "error": {
-            "cannot_connect": "Failed to connect to MQTT broker",
-            "invalid_topic": "Invalid MQTT topic"
+            "invalid_topic": "Invalid MQTT topic",
+            "no_data": "No message arrived on the topic within 60 seconds. Check the topic, and that the Senquip is powered and publishing.",
+            "mqtt_unavailable": "The MQTT integration is not set up, or did not load. Check it under Settings > Devices & services, then try again.",
+            "invalid_payload": "The message on this topic is not Senquip data. Check that the topic carries the Senquip's JSON data.",
+            "unknown": "Unexpected error. The Home Assistant log has the details.",
+            "no_device_id": "The message on this topic has no device ID, so this Senquip cannot be told apart from another."
         },
         "abort": {
-            "already_configured": "This device is already configured.",
-            "mqtt_not_available": "MQTT integration is not available."
+            "already_configured": "This device is already configured."
         }
     },
     "options": {
@@ -117,13 +120,19 @@
                 }
             },
             "discovery_failed": {
-                "title": "Discovery Failed",
-                "description": "No data was received within 60 seconds. Ensure the device is powered on and publishing to the specified MQTT topic.",
+                "title": "Discovery failed",
+                "description": "Home Assistant could not read this Senquip. Select Submit to try again.",
                 "data": {}
             }
         },
         "progress": {
             "discovering": "Waiting for data from the device..."
+        },
+        "error": {
+            "no_data": "No message arrived on the topic within 60 seconds. Check the topic, and that the Senquip is powered and publishing.",
+            "mqtt_unavailable": "The MQTT integration is not set up, or did not load. Check it under Settings > Devices & services, then try again.",
+            "invalid_payload": "The message on this topic is not Senquip data. Check that the topic carries the Senquip's JSON data.",
+            "unknown": "Unexpected error. The Home Assistant log has the details."
         }
     }
 }

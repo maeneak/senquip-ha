@@ -105,6 +105,10 @@ _LAMP_SEVERITY: dict[str, int] = {"Active": 3, "Unknown": 2, "Off": 1, "Not Avai
 _MAX_STATE_LENGTH = 255
 
 
+# SPN 190, engine speed: above zero means the engine is turning
+ENGINE_SPEED_SPN = 190
+
+
 def _raw_sample(hex_data: str) -> str:
     return hex_data[:16] + ("..." if len(hex_data) > 16 else "")
 
@@ -577,6 +581,28 @@ class J1939CANProtocol:
                     values[key] = value
 
         return values, diagnostics, has_valid_data
+
+    def engine_speed(
+        self, frames: list[dict[str, Any]], decoder: J1939Decoder
+    ) -> float | None:
+        """Engine speed in rpm from a payload's frames, or None if none report it.
+
+        Read whether or not the signal is selected. The highest value wins
+        when several ECUs report one.
+        """
+        speeds: list[float] = []
+        for frame in frames:
+            can_id = frame.get("id")
+            hex_data = frame.get("data")
+            if can_id is None or hex_data is None:
+                continue
+            pgn_def = decoder.get_pgn_info(can_id)
+            if pgn_def is None or ENGINE_SPEED_SPN not in pgn_def.spns:
+                continue
+            value = decoder.decode_frame(can_id, hex_data).get(ENGINE_SPEED_SPN)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                speeds.append(float(value))
+        return max(speeds) if speeds else None
 
     def describe_undecoded(
         self,

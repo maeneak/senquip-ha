@@ -54,7 +54,7 @@ async def async_setup_entry(
                 )
             )
             entities.append(
-                SenquipCANDeviceActiveSensor(
+                SenquipCANRunningSensor(
                     coordinator, device_id, device_name, port_id, via_device_id
                 )
             )
@@ -118,8 +118,11 @@ class SenquipCANPortConnectivitySensor(CoordinatorEntity, BinarySensorEntity):
         )
 
 
-class SenquipCANDeviceActiveSensor(CoordinatorEntity, BinarySensorEntity):
-    """Binary sensor showing whether a CAN-connected device is active.
+class SenquipCANRunningSensor(CoordinatorEntity, BinarySensorEntity):
+    """Binary sensor showing whether the engine on a CAN port is running.
+
+    On while the port reports an engine speed above zero. A port that reports
+    no engine speed is on while it has data, as the connectivity sensor is.
 
     Unlike the connectivity sensor (diagnostic), this has no entity_category
     so it appears in dashboards by default — useful for overlaying operating
@@ -139,16 +142,14 @@ class SenquipCANDeviceActiveSensor(CoordinatorEntity, BinarySensorEntity):
     ) -> None:
         super().__init__(coordinator)
         self._port_id = port_id
+        # The ID predates the name: until 0.12.0 this was "Device Active"
         self._attr_unique_id = f"{device_id}_{port_id}_device_active"
-        self._attr_name = "Device Active"
+        self._attr_name = "Running"
         self._attr_device_info = port_device_info(
             device_id, device_name, port_id, via_device_id
         )
 
     @property
     def is_on(self) -> bool:
-        """Return True if the CAN-connected device is actively transmitting."""
-        return (
-            self.coordinator.is_device_online()
-            and self.coordinator.is_can_port_available(self._port_id)
-        )
+        """Return True if the engine on the port is turning."""
+        return self.coordinator.is_engine_running(self._port_id)

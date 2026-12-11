@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import math
+import statistics
+import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -38,9 +41,11 @@ from .const import (
     CONF_SELECTED_SIGNALS,
     CONFIG_ENTRY_VERSION,
     DEVICE_TIMEOUT,
+    DEVICE_TIMEOUT_INTERVALS,
     DOMAIN,
     KNOWN_INTERNAL_SENSORS,
     PLATFORMS,
+    PUBLISH_INTERVAL_SAMPLES,
     TOTAL_INCREASING_REGRESSION_TOLERANCE,
     SensorStateClass,
     deserialize_port_configs,
@@ -69,6 +74,14 @@ _LOGGER = logging.getLogger(__name__)
 # hass.data key: entry IDs whose registry unique IDs were changed in this run
 # of Home Assistant, so may not be on disk yet
 DATA_UNIQUE_IDS_MOVED = f"{DOMAIN}_unique_ids_moved"
+
+
+def _payload_ts(payload: dict[str, Any]) -> float | None:
+    """A payload's ``ts`` (seconds since the epoch), or None if it has none."""
+    ts = payload.get("ts")
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
+        return None
+    return float(ts)
 
 
 class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -125,6 +138,18 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._unsubscribe: Any = None
         self._device_online: bool = False
         self._offline_timer: Any = None
+        # Seconds between recent payloads, which size the offline timeout
+        self._publish_intervals: deque[float] = deque(maxlen=PUBLISH_INTERVAL_SAMPLES)
+        self._last_payload_ts: float | None = None
+        self._last_payload_received: float | None = None
+        # Device IDs of other Senquips seen on this topic, each logged once
+        self._foreign_device_ids: set[str] = set()
+        # Last accepted value of each running total. Kept while its port is
+        # unavailable, so a slightly lower reading after an ECU restart is
+        # still recognised as a regression
+        self._held_totals: dict[str, Any] = {}
+        # CAN ports that report an engine speed: whether it is above zero
+        self._engine_turning: dict[str, bool] = {}
         self.diagnostics: dict[str, Any] = {}
         self._dm1_reports: dict[str, list[dict[str, Any]]] = {}
 
@@ -256,6 +281,80 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return whether a CAN port is producing valid data."""
         return self._can_port_available.get(port_id, True)
 
+    def is_engine_running(self, port_id: str) -> bool:
+        """Return whether the engine on a CAN port is turning.
+
+        A port that reports no engine speed counts as running while it has
+        data, since there is nothing better to go on.
+        """
+        if not self._device_online or not self.is_can_port_available(port_id):
+            return False
+        return self._engine_turning.get(port_id, True)
+
+    def _offline_timeout(self) -> float:
+        """Seconds of silence after which the Senquip is shown offline."""
+        if not self._publish_intervals:
+            return DEVICE_TIMEOUT
+        return max(
+            DEVICE_TIMEOUT,
+            DEVICE_TIMEOUT_INTERVALS * statistics.median(self._publish_intervals),
+        )
+
+    def _note_payload_time(self, payload: dict[str, Any]) -> None:
+        """Record the time since the previous payload.
+
+        Uses the payloads' own ``ts`` when both carry one, so a backlog sent
+        in a burst still shows the real interval; otherwise the arrival time.
+        """
+        received = time.monotonic()
+        ts = _payload_ts(payload)
+        if ts is not None and self._last_payload_ts is not None:
+            interval = ts - self._last_payload_ts
+        elif self._last_payload_received is not None:
+            interval = received - self._last_payload_received
+        else:
+            interval = 0.0
+        if interval > 0:
+            self._publish_intervals.append(interval)
+        self._last_payload_ts = ts
+        self._last_payload_received = received
+
+    def _own_payload(self, payload: Any) -> dict[str, Any] | None:
+        """Return this device's payload from a message, or None.
+
+        A message is one payload or a batch of them. From a batch the newest
+        of this device's items is used: by ``ts``, or the last one when they
+        carry none. A single payload naming another device is not ours.
+        """
+        if isinstance(payload, list):
+            newest: dict[str, Any] | None = None
+            newest_ts = -math.inf
+            for item in payload:
+                if not isinstance(item, dict) or str(item.get("deviceid")) != self._device_id:
+                    continue
+                ts = _payload_ts(item)
+                item_ts = -math.inf if ts is None else ts
+                if item_ts >= newest_ts:
+                    newest, newest_ts = item, item_ts
+            return newest
+
+        if not isinstance(payload, dict):
+            return None
+        reported_id = payload.get("deviceid")
+        if reported_id is not None and str(reported_id) != self._device_id:
+            if str(reported_id) not in self._foreign_device_ids:
+                self._foreign_device_ids.add(str(reported_id))
+                _LOGGER.warning(
+                    "Ignoring data from Senquip %s on the topic set up for %s. "
+                    "Give each Senquip a topic of its own; if this one replaces "
+                    "%s, remove that device and add the new one",
+                    reported_id,
+                    self._device_id,
+                    self._device_id,
+                )
+            return None
+        return payload
+
     async def async_subscribe(self) -> None:
         """Subscribe to the device's MQTT topic.
 
@@ -289,6 +388,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._offline_timer = None
         for port_id in self._can_port_available:
             self._can_port_available[port_id] = False
+        self._engine_turning.clear()
         for protocol, decoder in self._can_runtime.values():
             protocol.reset_runtime_state(decoder)
         # Push an update so binary sensors refresh
@@ -304,23 +404,17 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("Invalid JSON on topic %s", msg.topic)
             return
 
-        if isinstance(payload, list):
-            for item in payload:
-                if isinstance(item, dict) and item.get("deviceid") == self._device_id:
-                    payload = item
-                    break
-            else:
-                return
-
-        if not isinstance(payload, dict):
+        payload = self._own_payload(payload)
+        if payload is None:
             return
 
         # Reset watchdog timer
         self._device_online = True
+        self._note_payload_time(payload)
         if self._offline_timer is not None:
             self._offline_timer()
         self._offline_timer = async_call_later(
-            self.hass, DEVICE_TIMEOUT, self._mark_device_offline
+            self.hass, self._offline_timeout(), self._mark_device_offline
         )
 
         self._record_can_frames(payload)
@@ -427,14 +521,29 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for key, value in updates.items():
             if not self._is_valid_state_value(value):
                 continue
-            if key in current_data and self._is_erroneous_total_increasing_regression(
-                key,
-                current_data[key],
-                value,
-            ):
-                continue
+            if self._resolve_state_class(key) == SensorStateClass.TOTAL_INCREASING:
+                # The held total outlives current_data, which loses a port's
+                # values while the port is unavailable
+                held = self._held_totals.get(key, current_data.get(key))
+                if self._is_erroneous_total_increasing_regression(key, held, value):
+                    # Publish the held total: the key may be gone from the data
+                    sanitized[key] = held
+                    continue
+                self._held_totals[key] = value
             sanitized[key] = value
         return sanitized
+
+    def _note_engine_speed(
+        self, port_id: str, protocol: Any, frames: list[dict[str, Any]], decoder: Any
+    ) -> None:
+        """Record whether a port's engine is turning, if this payload says.
+
+        A payload without an engine speed leaves the last answer in place.
+        """
+        read_speed = getattr(protocol, "engine_speed", None)
+        speed = read_speed(frames, decoder) if callable(read_speed) else None
+        if speed is not None:
+            self._engine_turning[port_id] = speed > 0
 
     def _parse_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Parse raw JSON into a flat {signal_key: value} dict."""
@@ -459,8 +568,11 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 data.update(port_values)
                 self._can_port_available[key] = port_has_valid_data
-                if not port_has_valid_data:
+                if port_has_valid_data:
+                    self._note_engine_speed(key, protocol, value, decoder)
+                else:
                     protocol.reset_runtime_state(decoder)
+                    self._engine_turning.pop(key, None)
                 if port_diag:
                     diag[key] = {
                         "protocol": protocol.protocol_id,
@@ -493,6 +605,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for port_id, (protocol, decoder) in self._can_runtime.items():
             if port_id not in payload:
                 self._can_port_available[port_id] = False
+                self._engine_turning.pop(port_id, None)
                 protocol.reset_runtime_state(decoder)
 
         self.diagnostics = diag
@@ -727,12 +840,12 @@ async def _async_stop_coordinator(coordinator: SenquipDataCoordinator) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a Senquip config entry."""
-    coordinator: SenquipDataCoordinator = hass.data[DOMAIN][entry.entry_id]
-    await _async_stop_coordinator(coordinator)
-
+    # Stop the coordinator only once the platforms are gone: an entry whose
+    # unload failed stays loaded and still needs its data
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
+        coordinator: SenquipDataCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        await _async_stop_coordinator(coordinator)
 
     return unload_ok
 

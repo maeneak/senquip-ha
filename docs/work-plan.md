@@ -24,13 +24,14 @@ Still open:
 
 Fixes to what the sensors report. No change to setup data or entity identity.
 
-- [ ] **Checks on every push.** A GitHub Actions workflow that runs hassfest and the test suite.
-- [ ] **Running totals survive engine-off.** A total such as fuel used or engine hours can come back slightly lower after the ECU restarts. The guard against small drops compares with the previous value, but a port's values are deleted when the port goes quiet, so the guard has nothing to compare. Hold the last accepted total for the life of the coordinator.
-- [ ] **Offline timeout follows the publish interval.** The timeout is a fixed 30 seconds, so a Senquip that publishes less often than that shows offline between messages. Measure the interval and wait for about three missed messages, never less than 30 seconds.
-- [ ] **Batched payloads use the newest item.** An array payload currently yields its first matching item, which is the oldest. A single payload that names another device ID should be ignored.
-- [ ] **Setup errors say what went wrong.** Adding a Senquip that is already set up reports "discovery failed" because the abort is raised inside the discovery task and caught. Give separate messages for no data, MQTT not ready and an unusable payload. Refuse a payload without a device ID instead of registering it as "unknown".
-- [ ] **Unload order.** Stop the coordinator only after the platforms have unloaded.
-- [ ] **"Running" sensor.** Replace the "Device Active" logic, which today equals the port connectivity sensor, with engine speed above zero. A port that reports no engine speed keeps the present meaning: on while it has data. The unique ID stays the same.
+- [x] **Checks on every push.** A GitHub Actions workflow that runs hassfest and the test suite.
+- [x] **Running totals survive engine-off.** A total such as fuel used or engine hours can come back slightly lower after the ECU restarts. The guard against small drops compares with the previous value, but a port's values are deleted when the port goes quiet, so the guard has nothing to compare. Hold the last accepted total for the life of the coordinator.
+- [x] **Offline timeout follows the publish interval.** The timeout is a fixed 30 seconds, so a Senquip that publishes less often than that shows offline between messages. Measure the interval and wait for about three missed messages, never less than 30 seconds.
+- [x] **Batched payloads use the newest item.** An array payload currently yields its first matching item, which is the oldest. A single payload that names another device ID should be ignored.
+- [x] **Setup errors say what went wrong.** Adding a Senquip that is already set up reports "discovery failed" because the abort is raised inside the discovery task and caught. Give separate messages for no data, MQTT not ready and an unusable payload. Refuse a payload without a device ID instead of registering it as "unknown".
+- [x] **Setup without MQTT froze Home Assistant.** Found while running the setup flow in a real core. With no MQTT integration the discovery task fails as it is created, the flow answered "progress done" to the call that submitted the form, and Home Assistant passed that form's input on to the failure step, which took it as a retry, without end. A discovery that ends before any progress is shown now goes to the next step directly.
+- [x] **Unload order.** Stop the coordinator only after the platforms have unloaded.
+- [x] **"Running" sensor.** Replace the "Device Active" logic, which today equals the port connectivity sensor, with engine speed above zero. A port that reports no engine speed keeps the present meaning: on while it has data. The unique ID stays the same.
 
 Investigated and not planned:
 

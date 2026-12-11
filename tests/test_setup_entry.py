@@ -160,3 +160,45 @@ def test_setup_subscribes_and_loads_the_platforms(monkeypatch):
     [registered] = DEVICE_REGISTRY.devices.values()
     assert registered.identifiers == {(DOMAIN, DEVICE)}
     assert coordinator.base_device_registry_id == registered.id
+
+
+# ── Unloading ────────────────────────────────────────────────────────────
+
+
+def _loaded(monkeypatch) -> tuple[_Hass, ConfigEntry, list[str]]:
+    subscribed = _mqtt(monkeypatch, available=True)
+    hass, entry = _Hass(), _entry()
+    assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
+    assert subscribed == [TOPIC]
+    return hass, entry, subscribed
+
+
+def test_unload_stops_the_coordinator_after_the_platforms(monkeypatch):
+    hass, entry, subscribed = _loaded(monkeypatch)
+    subscribed_during_unload: list[list[str]] = []
+
+    async def unload_platforms(_entry, platforms) -> bool:
+        assert list(platforms) == list(PLATFORMS)
+        subscribed_during_unload.append(list(subscribed))
+        return True
+
+    hass.config_entries.async_unload_platforms = unload_platforms
+
+    assert asyncio.run(integration.async_unload_entry(hass, entry)) is True
+    assert subscribed_during_unload == [[TOPIC]]
+    assert subscribed == []
+    assert entry.entry_id not in hass.data[DOMAIN]
+
+
+def test_failed_unload_leaves_the_coordinator_running(monkeypatch):
+    """The entry stays loaded, so its entities still need their data."""
+    hass, entry, subscribed = _loaded(monkeypatch)
+
+    async def unload_platforms(_entry, _platforms) -> bool:
+        return False
+
+    hass.config_entries.async_unload_platforms = unload_platforms
+
+    assert asyncio.run(integration.async_unload_entry(hass, entry)) is False
+    assert subscribed == [TOPIC]
+    assert entry.entry_id in hass.data[DOMAIN]
