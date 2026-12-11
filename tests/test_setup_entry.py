@@ -14,6 +14,7 @@ from custom_components.senquip.can_catalogue import (
 )
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,
+    CONF_DEVICE_NAME,
     CONF_MQTT_TOPIC,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
@@ -22,7 +23,7 @@ from custom_components.senquip.const import (
     build_default_port_configs,
     serialize_port_configs,
 )
-from tests.ha_stubs import ConfigEntry, ConfigEntryNotReady, Store
+from tests.ha_stubs import DEVICE_REGISTRY, ConfigEntry, ConfigEntryNotReady, Store
 
 TOPIC = "senquip/quad/pt/json"
 DEVICE = "HD2EKH27F"
@@ -55,6 +56,7 @@ def _entry() -> ConfigEntry:
     return ConfigEntry(
         data={
             CONF_DEVICE_ID: DEVICE,
+            CONF_DEVICE_NAME: "Port Senquip Quad",
             CONF_MQTT_TOPIC: TOPIC,
             CONF_SELECTED_SIGNALS: ["internal.main.vin"],
             CONF_PORT_CONFIGS: serialize_port_configs(build_default_port_configs({"internal": True})),
@@ -152,4 +154,9 @@ def test_setup_subscribes_and_loads_the_platforms(monkeypatch):
 
     assert subscribed == [TOPIC]
     assert hass.forwarded == [(entry.entry_id, list(PLATFORMS))]
-    assert isinstance(hass.data[DOMAIN][entry.entry_id], integration.SenquipDataCoordinator)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert isinstance(coordinator, integration.SenquipDataCoordinator)
+    # The Senquip itself is registered, for its port sub-devices to link to
+    [registered] = DEVICE_REGISTRY.devices.values()
+    assert registered.identifiers == {(DOMAIN, DEVICE)}
+    assert coordinator.base_device_registry_id == registered.id

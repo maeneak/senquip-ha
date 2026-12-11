@@ -15,7 +15,6 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -24,9 +23,9 @@ from .const import (
     CONF_DEVICE_NAME,
     CONF_PORT_CONFIGS,
     DOMAIN,
-    PORT_DISPLAY_NAMES,
     deserialize_port_configs,
 )
+from .device import base_device_info, port_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,6 +40,7 @@ async def async_setup_entry(
     device_id: str = entry.data[CONF_DEVICE_ID]
     device_name: str = entry.data[CONF_DEVICE_NAME]
     port_configs = deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS))
+    via_device_id = coordinator.base_device_registry_id
 
     entities: list[BinarySensorEntity] = [
         SenquipDeviceConnectivitySensor(coordinator, device_id, device_name),
@@ -50,12 +50,12 @@ async def async_setup_entry(
         if config.family == "can" and config.active:
             entities.append(
                 SenquipCANPortConnectivitySensor(
-                    coordinator, device_id, device_name, port_id
+                    coordinator, device_id, device_name, port_id, via_device_id
                 )
             )
             entities.append(
                 SenquipCANDeviceActiveSensor(
-                    coordinator, device_id, device_name, port_id
+                    coordinator, device_id, device_name, port_id, via_device_id
                 )
             )
 
@@ -78,12 +78,7 @@ class SenquipDeviceConnectivitySensor(CoordinatorEntity, BinarySensorEntity):
         super().__init__(coordinator)
         self._attr_unique_id = f"{device_id}_connectivity"
         self._attr_name = "Connectivity"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device_id)},
-            name=device_name,
-            manufacturer="Senquip",
-            model="QUAD-C2",
-        )
+        self._attr_device_info = base_device_info(device_id, device_name)
 
     @property
     def is_on(self) -> bool:
@@ -104,17 +99,14 @@ class SenquipCANPortConnectivitySensor(CoordinatorEntity, BinarySensorEntity):
         device_id: str,
         device_name: str,
         port_id: str,
+        via_device_id: str | None = None,
     ) -> None:
         super().__init__(coordinator)
         self._port_id = port_id
         self._attr_unique_id = f"{device_id}_{port_id}_connectivity"
         self._attr_name = "Connectivity"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{device_id}_{port_id}")},
-            name=device_name,
-            model=PORT_DISPLAY_NAMES.get(port_id, port_id),
-            manufacturer="Senquip",
-            via_device=(DOMAIN, device_id),
+        self._attr_device_info = port_device_info(
+            device_id, device_name, port_id, via_device_id
         )
 
     @property
@@ -143,17 +135,14 @@ class SenquipCANDeviceActiveSensor(CoordinatorEntity, BinarySensorEntity):
         device_id: str,
         device_name: str,
         port_id: str,
+        via_device_id: str | None = None,
     ) -> None:
         super().__init__(coordinator)
         self._port_id = port_id
         self._attr_unique_id = f"{device_id}_{port_id}_device_active"
         self._attr_name = "Device Active"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{device_id}_{port_id}")},
-            name=device_name,
-            model=PORT_DISPLAY_NAMES.get(port_id, port_id),
-            manufacturer="Senquip",
-            via_device=(DOMAIN, device_id),
+        self._attr_device_info = port_device_info(
+            device_id, device_name, port_id, via_device_id
         )
 
     @property
