@@ -136,13 +136,34 @@ class DeviceInfo(dict):
 
 
 class DeviceRegistry:
-    """Stub device registry; ``devices`` maps device id to a device object."""
+    """Stub device registry; ``devices`` maps device id to a device object.
+
+    ``async_get_or_create`` finds a device by its identifiers, as Home
+    Assistant does, and gives a new one the next ``device-id-<n>``.
+    """
 
     def __init__(self):
         self.devices = {}
 
+    def clear(self):
+        self.devices.clear()
+
     def async_get(self, device_id):
         return self.devices.get(device_id)
+
+    def async_get_or_create(self, *, config_entry_id, identifiers, **fields):
+        for device in self.devices.values():
+            if getattr(device, "identifiers", None) == identifiers:
+                return device
+        device = SimpleNamespace(
+            id=f"device-id-{len(self.devices) + 1}",
+            config_entry_id=config_entry_id,
+            identifiers=identifiers,
+            name_by_user=None,
+            **fields,
+        )
+        self.devices[device.id] = device
+        return device
 
 
 DEVICE_REGISTRY = DeviceRegistry()

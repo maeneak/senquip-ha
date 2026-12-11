@@ -14,7 +14,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
@@ -29,9 +28,9 @@ from .const import (
     DOMAIN,
     EVENT_DM1_FAULT,
     KNOWN_INTERNAL_SENSORS,
-    PORT_DISPLAY_NAMES,
     SensorMeta,
 )
+from .device import async_register_base_device, signal_device_info
 from .fault_history import (
     FAULT_HISTORY_SAVE_DELAY,
     FAULT_HISTORY_STORE_VERSION,
@@ -75,52 +74,6 @@ def _resolve_sensor_meta(sensor_key: str, coordinator: SenquipDataCoordinator) -
     return SensorMeta(name=sensor_key)
 
 
-def _build_device_info(
-    sensor_key: str,
-    device_id: str,
-    device_name: str,
-) -> DeviceInfo:
-    """Return DeviceInfo for the base device or a port sub-device."""
-    parts = sensor_key.split(".")
-
-    if len(parts) >= 2:
-        category = parts[0]
-        port_id = parts[1]
-
-        if category == "can" and port_id in PORT_DISPLAY_NAMES:
-            return DeviceInfo(
-                identifiers={(DOMAIN, f"{device_id}_{port_id}")},
-                name=device_name,
-                model=PORT_DISPLAY_NAMES[port_id],
-                manufacturer="Senquip",
-                via_device=(DOMAIN, device_id),
-            )
-
-        if category == "internal" and port_id == "main":
-            return DeviceInfo(
-                identifiers={(DOMAIN, device_id)},
-                name=device_name,
-                manufacturer="Senquip",
-                model="QUAD-C2",
-            )
-
-        if port_id in PORT_DISPLAY_NAMES and port_id != "internal":
-            return DeviceInfo(
-                identifiers={(DOMAIN, f"{device_id}_{port_id}")},
-                name=device_name,
-                model=PORT_DISPLAY_NAMES[port_id],
-                manufacturer="Senquip",
-                via_device=(DOMAIN, device_id),
-            )
-
-    return DeviceInfo(
-        identifiers={(DOMAIN, device_id)},
-        name=device_name,
-        manufacturer="Senquip",
-        model="QUAD-C2",
-    )
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -131,6 +84,7 @@ async def async_setup_entry(
     device_id: str = entry.data[CONF_DEVICE_ID]
     device_name: str = entry.data[CONF_DEVICE_NAME]
     selected: list[str] = entry.data[CONF_SELECTED_SIGNALS]
+    via_device_id = async_register_base_device(hass, entry)
 
     entities: list[SensorEntity] = []
     for sensor_key in selected:
@@ -142,6 +96,7 @@ async def async_setup_entry(
                 sensor_meta=meta,
                 device_id=device_id,
                 device_name=device_name,
+                via_device_id=via_device_id,
             )
         )
 
@@ -152,7 +107,9 @@ async def async_setup_entry(
         dm1_prefix = f"can.{port_id}.j1939.dm1."
         if any(key.startswith(dm1_prefix) for key in selected):
             entities.append(
-                SenquipDM1FaultHistorySensor(coordinator, port_id, device_id, device_name)
+                SenquipDM1FaultHistorySensor(
+                    coordinator, port_id, device_id, device_name, via_device_id
+                )
             )
 
     if entities:
@@ -172,6 +129,7 @@ class SenquipSensorEntity(CoordinatorEntity, SensorEntity):
         sensor_meta: SensorMeta,
         device_id: str,
         device_name: str,
+        via_device_id: str | None = None,
     ) -> None:
         super().__init__(coordinator)
         self._sensor_key = sensor_key
@@ -191,7 +149,9 @@ class SenquipSensorEntity(CoordinatorEntity, SensorEntity):
         if sensor_meta.options is not None:
             self._attr_options = sensor_meta.options
 
-        self._attr_device_info = _build_device_info(sensor_key, device_id, device_name)
+        self._attr_device_info = signal_device_info(
+            sensor_key, device_id, device_name, via_device_id
+        )
 
     @property
     def available(self) -> bool:
@@ -239,6 +199,7 @@ class SenquipDM1FaultHistorySensor(CoordinatorEntity, RestoreEntity, SensorEntit
         port_id: str,
         device_id: str,
         device_name: str,
+        via_device_id: str | None = None,
     ) -> None:
         super().__init__(coordinator)
         self._port_id = port_id
@@ -247,7 +208,9 @@ class SenquipDM1FaultHistorySensor(CoordinatorEntity, RestoreEntity, SensorEntit
         signal_key = f"can.{port_id}.j1939.dm1.fault_history"
         self._attr_unique_id = f"{device_id}_{signal_key}"
         self._attr_name = "DM1 Fault History"
-        self._attr_device_info = _build_device_info(signal_key, device_id, device_name)
+        self._attr_device_info = signal_device_info(
+            signal_key, device_id, device_name, via_device_id
+        )
         self._log = DM1FaultLog()
         self._store: Store = Store(
             coordinator.hass,
