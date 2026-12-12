@@ -16,11 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from custom_components.senquip import (
-    SenquipDataCoordinator,
-    async_remove_entry,
-    async_unload_entry,
-)
+from custom_components.senquip import async_remove_entry, async_unload_entry
 from custom_components.senquip.can_catalogue import (
     CAN_CATALOGUE_FORMAT,
     LAST_SEEN_RESOLUTION,
@@ -43,6 +39,7 @@ from custom_components.senquip.const import (
     deserialize_port_configs,
     serialize_port_configs,
 )
+from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.diagnostics import _can_frame_history
 from tests.ha_stubs import ConfigEntry, Store, _MQTTModels
 from tests.test_options_flow_absent_ports import (

@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from custom_components.senquip import SenquipDataCoordinator
+from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.can_profiles.loader import discover_profiles
 from custom_components.senquip.can_protocols.j1939.protocol import J1939CANProtocol
 from custom_components.senquip.const import EVENT_DM1_FAULT, SensorDeviceClass

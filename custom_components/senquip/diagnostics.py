@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import HomeAssistant
 
 if TYPE_CHECKING:
-    from . import SenquipConfigEntry
+    from .coordinator import SenquipConfigEntry
 
 from .can_catalogue import CANFrameCatalogue
 from .const import (

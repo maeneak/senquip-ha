@@ -267,6 +267,9 @@ class CoordinatorEntity:
         self.coordinator = coordinator
         self.state_writes = 0
 
+    def __class_getitem__(cls, item):
+        return cls
+
     def _handle_coordinator_update(self):
         self.async_write_ha_state()
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 
-from custom_components.senquip.__init__ import SenquipDataCoordinator
+from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_PORT_CONFIGS,

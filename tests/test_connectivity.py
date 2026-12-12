@@ -148,7 +148,7 @@ class TestCANRunning:
 class TestCoordinatorStaleness:
     def _make_coordinator(self):
         """Create a coordinator with mocked HA dependencies."""
-        from custom_components.senquip import SenquipDataCoordinator
+        from custom_components.senquip.coordinator import SenquipDataCoordinator
         from tests.ha_stubs import ConfigEntry
 
         entry = ConfigEntry(
@@ -172,7 +172,7 @@ class TestCoordinatorStaleness:
         msg.payload = '{"deviceid": "test_dev", "vsys": 12.5}'
 
         with patch(
-            "custom_components.senquip.async_call_later", return_value=lambda: None
+            "custom_components.senquip.coordinator.async_call_later", return_value=lambda: None
         ):
             coord._handle_message(msg)
 
@@ -200,7 +200,7 @@ class TestCoordinatorStaleness:
         msg.payload = '{"deviceid": "test_dev", "vsys": 12.5}'
 
         with patch(
-            "custom_components.senquip.async_call_later", return_value=lambda: None
+            "custom_components.senquip.coordinator.async_call_later", return_value=lambda: None
         ):
             coord._handle_message(msg)
 
