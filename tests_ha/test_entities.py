@@ -7,14 +7,17 @@ import json
 from pathlib import Path
 
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 
 import custom_components.senquip.coordinator as coordinator_module
-from custom_components.senquip.const import EVENT_DM1_FAULT
+from custom_components.senquip.const import DOMAIN, EVENT_DM1_FAULT
 from custom_components.senquip.fault_history import fault_history_store_key
+from custom_components.senquip.sensor import SenquipDM1FaultHistorySensor
 from support import (
     DEVICE,
     ENGINE_OFF,
     ENGINE_ON,
+    ENGINE_ON_FAULT_CLEARED,
     ENGINE_ON_WITH_FAULT,
     TOPIC,
     add_entry,
@@ -157,4 +160,55 @@ async def test_a_fault_is_logged_announced_and_kept(
     history = state_of(hass, "can.can2.j1939.dm1.fault_history")
     assert history.state == "1"
     assert [(f["spn"], f["fmi"]) for f in history.attributes["faults"]] == [(520198, 2)]
+    assert errors(caplog) == []
+
+
+async def test_a_new_entity_id_leaves_the_fault_history_sensor_in_place(
+    hass: HomeAssistant, mqtt, monkeypatch, caplog
+) -> None:
+    """The sensor has add and remove hooks: it reads its log, and writes it.
+
+    Until 2027.11 Home Assistant removes such a sensor of a custom
+    integration and adds it again when its entity ID is changed, unless the
+    class says that it takes the new ID in place.
+    """
+    added: list[str] = []
+    add_hook = SenquipDM1FaultHistorySensor.async_added_to_hass
+
+    async def count_and_add(self) -> None:
+        added.append(self.entity_id)
+        await add_hook(self)
+
+    monkeypatch.setattr(SenquipDM1FaultHistorySensor, "async_added_to_hass", count_and_add)
+    events: list[Event] = []
+
+    @callback
+    def heard(event: Event) -> None:
+        events.append(event)
+
+    hass.bus.async_listen(EVENT_DM1_FAULT, heard)
+    await set_up(hass, add_entry(hass))
+    await _publish(hass, mqtt, ENGINE_ON_WITH_FAULT)
+    registry = er.async_get(hass)
+    old_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{DEVICE}_can.can2.j1939.dm1.fault_history"
+    )
+    assert len(added) == 2  # one sensor for each port, when the entry was set up
+
+    registry.async_update_entity(old_id, new_entity_id="sensor.main_engine_faults")
+    await hass.async_block_till_done()
+
+    assert len(added) == 2
+    assert hass.states.get(old_id) is None
+    assert hass.states.get("sensor.main_engine_faults").state == "1"
+
+    # The log goes on under the new ID: the fault clears
+    await _publish(hass, mqtt, ENGINE_ON_FAULT_CLEARED)
+
+    history = hass.states.get("sensor.main_engine_faults")
+    assert (history.state, history.attributes["active_faults"]) == ("1", 0)
+    assert [(event.data["status"], event.data["entity_id"]) for event in events] == [
+        ("active", old_id),
+        ("cleared", "sensor.main_engine_faults"),
+    ]
     assert errors(caplog) == []

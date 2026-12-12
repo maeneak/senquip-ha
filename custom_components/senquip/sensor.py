@@ -15,7 +15,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import StateType
 
@@ -232,13 +231,12 @@ class SenquipSensorEntity(SenquipEntity, SensorEntity):
 
 
 
-class SenquipDM1FaultHistorySensor(SenquipEntity, RestoreEntity, SensorEntity):
+class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
     """Persistent log of DM1 faults seen on a J1939 CAN port.
 
     State is the number of logged faults; the log itself is exposed in the
     ``faults`` attribute. The log is saved to its own .storage file shortly
     after every change so it survives restarts and power loss.
-    ``RestoreEntity`` is kept only to migrate logs saved by 0.6.0.
 
     Each fault becoming active or clearing fires an ``EVENT_DM1_FAULT`` event.
     """
@@ -293,28 +291,22 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, RestoreEntity, SensorEntity):
             self._fire_transitions()
 
     async def _migrate_legacy_log(self) -> None:
-        """Load a log saved by an older version, correct its SPNs and save it.
+        """Load the log that 0.7.0 saved, correct its SPNs and save it.
 
-        0.7.0 kept the log under the legacy store key, 0.6.0 in restore-state
-        data. Both are format 1 (big-endian SPNs on the MAN profile's port).
-        The result is saved to the current key at once, so the correction can
-        never be applied twice.
+        0.7.0 kept the log under the legacy store key, in format 1 (big-endian
+        SPNs on the MAN profile's port). The result is saved to the current
+        key at once, so the correction can never be applied twice. A log that
+        only 0.6.0 saved, in restore-state data, is no longer read.
         """
         legacy = await Store(
             self.coordinator.hass,
             FAULT_HISTORY_STORE_VERSION,
             legacy_fault_history_store_key(self._device_id, self._port_id),
         ).async_load()
-        if legacy is not None:
-            self._log = DM1FaultLog.from_dict(legacy)
-            self._convert_big_endian_spns(all_sources=False)
-        else:
-            last_extra = await self.async_get_last_extra_data()
-            if last_extra is None:
-                return
-            self._log = DM1FaultLog.from_dict(last_extra.as_dict())
-            # 0.6.0 had no source filter: every source on the port was big-endian
-            self._convert_big_endian_spns(all_sources=True)
+        if legacy is None:
+            return
+        self._log = DM1FaultLog.from_dict(legacy)
+        self._convert_big_endian_spns()
         await self._store.async_save(self._log.as_dict())
 
     async def async_will_remove_from_hass(self) -> None:
@@ -322,15 +314,28 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, RestoreEntity, SensorEntity):
         await super().async_will_remove_from_hass()
         await self._store.async_save(self._log.as_dict())
 
-    def _convert_big_endian_spns(self, all_sources: bool) -> bool:
-        """Correct SPNs that 0.6.0-0.7.0 decoded big-endian.
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Nothing to move: nothing here is kept under the entity ID.
+
+        The log's file is named after the Senquip and the port, and an event
+        takes the entity ID at the moment it is fired.
+
+        That this method is defined is what matters. This class has add and
+        remove hooks, and until 2027.11 Home Assistant removes such a sensor
+        of a custom integration and adds it again when its entity ID is
+        changed, unless the class defines this method. Then the ID is changed
+        in place, and the log is not written and read back for it.
+        """
+
+    def _convert_big_endian_spns(self) -> bool:
+        """Correct SPNs that 0.7.0 decoded big-endian.
 
         Only the bundled MAN profile ever used big-endian, with DM1 options
-        fixed in those releases: on can2, for every source in 0.6.0
-        (``all_sources``, a log still in restore-state data) and for the MAN
-        source addresses in 0.7.0. The decision uses those fixed rules, not
-        today's decoder, so it holds even if the profile fails to load. A
-        0.7.0 store may also hold 0.6.0 entries; they get the 0.7.0 rule.
+        fixed in that release: on can2, for the MAN source addresses. The
+        decision uses those fixed rules, not today's decoder, so it holds
+        even if the profile fails to load. A 0.7.0 store may also hold
+        entries that 0.6.0 logged; they get the same rule.
         """
         port = self._port_id
         if (
@@ -349,7 +354,7 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, RestoreEntity, SensorEntity):
             )
 
         return self._log.convert_big_endian_spns(
-            lambda source: all_sources or source in LEGACY_BIG_ENDIAN_SOURCES,
+            lambda source: source in LEGACY_BIG_ENDIAN_SOURCES,
             describe,
         )
 

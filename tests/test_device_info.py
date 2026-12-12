@@ -9,6 +9,8 @@ added ("Error adding entity None for domain sensor with platform senquip").
 """
 
 import asyncio
+import importlib
+import pkgutil
 from dataclasses import KW_ONLY, dataclass
 from types import SimpleNamespace
 
@@ -262,6 +264,19 @@ class TestRegisteringTheSenquip:
             assert _field(entity._attr_device_info, "via_device") is None
 
 
+def _integration_classes() -> set[type]:
+    """Every class that a module of the integration defines."""
+    modules = [integration]
+    for info in pkgutil.walk_packages(integration.__path__, f"{integration.__name__}."):
+        modules.append(importlib.import_module(info.name))
+    return {
+        member
+        for module in modules
+        for member in vars(module).values()
+        if isinstance(member, type) and member.__module__ == module.__name__
+    }
+
+
 class TestPlatformEntities:
     @pytest.mark.parametrize("platform, count", [("sensor", 7), ("binary_sensor", 5)])
     def test_no_entity_passes_the_deprecated_link(self, with_via_device_id, platform, count):
@@ -286,6 +301,37 @@ class TestPlatformEntities:
         entities = _set_up().entities
         assert len(entities) == 12
         assert [entity for entity in entities if entity.should_poll] == []
+
+    def test_a_class_with_add_or_remove_hooks_takes_a_new_entity_id_in_place(self):
+        """Home Assistant's rule for custom integrations, until 2027.11.
+
+        An entity whose class defines one of these hooks is removed and added
+        again when its entity ID is changed, unless that class or a subclass
+        of it defines ``async_entity_id_changed``. Checked for every class in
+        the integration, not only for those that a test happens to create.
+        """
+        hooks = (
+            "async_prepare_to_add_to_hass",
+            "async_added_to_hass",
+            "async_will_remove_from_hass",
+        )
+        classes = _integration_classes()
+        # Home Assistant applies the rule to the class of the entity itself
+        leaves = [
+            cls
+            for cls in classes
+            # Not issubclass: some of the classes are typing protocols
+            if not any(other is not cls and cls in other.__mro__ for other in classes)
+        ]
+        with_hooks = set()
+        for leaf in leaves:
+            own = [cls for cls in leaf.__mro__ if cls in classes]
+            opted_in = [cls for cls in own if "async_entity_id_changed" in cls.__dict__]
+            for cls in own:
+                if any(hook in cls.__dict__ for hook in hooks):
+                    with_hooks.add(cls)
+                    assert any(cls in owner.__mro__ for owner in opted_in), cls.__name__
+        assert SenquipDM1FaultHistorySensor in with_hooks
 
     def test_both_fault_history_sensors_are_linked(self, with_via_device_id):
         histories = [
