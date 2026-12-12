@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from custom_components.senquip.__init__ import SenquipDataCoordinator
+from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.can_protocols.registry import get_can_protocol
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,

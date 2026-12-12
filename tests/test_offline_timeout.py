@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-import custom_components.senquip as integration
+import custom_components.senquip.coordinator as coordinator_module
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_PORT_CONFIGS,
@@ -26,7 +26,7 @@ def timeouts(monkeypatch) -> list[float]:
         armed.append(delay)
         return lambda: None
 
-    monkeypatch.setattr(integration, "async_call_later", call_later)
+    monkeypatch.setattr(coordinator_module, "async_call_later", call_later)
     return armed
 
 
@@ -34,11 +34,11 @@ def timeouts(monkeypatch) -> list[float]:
 def clock(monkeypatch) -> list[float]:
     """Arrival time of the next message: set clock[0]."""
     now = [1000.0]
-    monkeypatch.setattr(integration.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: now[0])
     return now
 
 
-def _coordinator() -> integration.SenquipDataCoordinator:
+def _coordinator() -> coordinator_module.SenquipDataCoordinator:
     entry = ConfigEntry(
         data={
             CONF_DEVICE_ID: "DEV1",
@@ -46,7 +46,7 @@ def _coordinator() -> integration.SenquipDataCoordinator:
             CONF_PORT_CONFIGS: {},
         }
     )
-    return integration.SenquipDataCoordinator(None, entry, {})
+    return coordinator_module.SenquipDataCoordinator(None, entry, {})
 
 
 def _send(coordinator, **payload) -> None:

@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import pytest
 
 from custom_components.senquip import config_flow
-from custom_components.senquip.__init__ import SenquipDataCoordinator
+from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.can_protocols.registry import get_can_protocol
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,

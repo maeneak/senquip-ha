@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from . import SenquipConfigEntry, SenquipDataCoordinator
+    from .coordinator import SenquipConfigEntry, SenquipDataCoordinator
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory
@@ -18,7 +18,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     CAN_PORTS,
@@ -31,6 +30,7 @@ from .const import (
     SensorMeta,
 )
 from .device import signal_device_info
+from .entity import SenquipEntity
 from .fault_history import (
     FAULT_HISTORY_SAVE_DELAY,
     FAULT_HISTORY_STORE_VERSION,
@@ -131,11 +131,8 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class SenquipSensorEntity(CoordinatorEntity, SensorEntity):
+class SenquipSensorEntity(SenquipEntity, SensorEntity):
     """A single sensor value from a Senquip telemetry device."""
-
-    _attr_has_entity_name = True
-    _attr_should_poll = False
 
     def __init__(
         self,
@@ -235,7 +232,7 @@ class SenquipSensorEntity(CoordinatorEntity, SensorEntity):
 
 
 
-class SenquipDM1FaultHistorySensor(CoordinatorEntity, RestoreEntity, SensorEntity):
+class SenquipDM1FaultHistorySensor(SenquipEntity, RestoreEntity, SensorEntity):
     """Persistent log of DM1 faults seen on a J1939 CAN port.
 
     State is the number of logged faults; the log itself is exposed in the
@@ -246,8 +243,6 @@ class SenquipDM1FaultHistorySensor(CoordinatorEntity, RestoreEntity, SensorEntit
     Each fault becoming active or clearing fires an ``EVENT_DM1_FAULT`` event.
     """
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_icon = "mdi:clipboard-text-clock"
     # The full log is persisted in .storage; recording it on every change would
     # bloat the database. Count, active_faults and last_fault are recorded.

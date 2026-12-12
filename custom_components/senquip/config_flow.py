@@ -25,7 +25,7 @@ from homeassistant.helpers.selector import (
 )
 
 if TYPE_CHECKING:
-    from . import SenquipDataCoordinator
+    from .coordinator import SenquipDataCoordinator
 
 from .can_catalogue import CANFrameCatalogue
 from .can_profiles.loader import CANProfile, discover_profiles

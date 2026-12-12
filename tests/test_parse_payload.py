@@ -80,7 +80,7 @@ class TestRuntimeDecode:
 
     def test_absent_can_port_marked_unavailable(self):
         """When MQTT payload omits a CAN key, that port becomes unavailable."""
-        from custom_components.senquip import SenquipDataCoordinator
+        from custom_components.senquip.coordinator import SenquipDataCoordinator
         from tests.ha_stubs import ConfigEntry
 
         entry = ConfigEntry(

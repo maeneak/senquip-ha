@@ -7,7 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from custom_components.senquip import SenquipDataCoordinator, async_remove_entry
+from custom_components.senquip import async_remove_entry
+from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.can_profiles.loader import discover_profiles
 from custom_components.senquip.fault_history import (
     DM1FaultLog,

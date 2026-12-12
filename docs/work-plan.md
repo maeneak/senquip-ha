@@ -68,7 +68,7 @@ Internal changes that the phase 4 work builds on. 0.13.0 is the release that nee
 
 - [x] **Raise the minimum version to 2026.11** and delete the compatibility code for older cores, including the device link shim in `device.py`. The unit tests run on Python 3.14, which that version needs.
 - [x] **Runtime data on the config entry** (`entry.runtime_data`, typed entry) in place of `hass.data`. Found by the review: a diagnostics download of an entry that is not loaded failed. It now gives the configuration and says that the entry is not loaded.
-- [ ] **Module layout.** Coordinator in `coordinator.py`, shared entity base in `entity.py`.
+- [x] **Module layout.** Coordinator in `coordinator.py`, shared entity base in `entity.py`. The coordinator class is moved as it is, with no change to its text.
 - [x] **Flow types.** `ConfigFlowResult`, an options flow that does not take the entry in its constructor, and `PARALLEL_UPDATES` on both platforms.
 - [ ] **Fault history sensor lifecycle.** It overrides the add and remove hooks, so it needs the opt-in that Home Assistant requires before 2027.11. Drop the restore path kept for logs saved by 0.6.0.
 - [ ] **Tests on a real core.** Move the config flow, setup and entity tests to `pytest-homeassistant`. Decoder tests stay plain unit tests. Run the checks against the minimum and the latest Home Assistant.

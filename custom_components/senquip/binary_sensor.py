@@ -6,7 +6,7 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from . import SenquipConfigEntry, SenquipDataCoordinator
+    from .coordinator import SenquipConfigEntry, SenquipDataCoordinator
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -15,7 +15,6 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     CONF_DEVICE_ID,
@@ -24,6 +23,7 @@ from .const import (
     deserialize_port_configs,
 )
 from .device import base_device_info, port_device_info
+from .entity import SenquipEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,10 +63,9 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class SenquipDeviceConnectivitySensor(CoordinatorEntity, BinarySensorEntity):
+class SenquipDeviceConnectivitySensor(SenquipEntity, BinarySensorEntity):
     """Binary sensor showing whether the Senquip device is online."""
 
-    _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -87,10 +86,9 @@ class SenquipDeviceConnectivitySensor(CoordinatorEntity, BinarySensorEntity):
         return self.coordinator.is_device_online()
 
 
-class SenquipCANPortConnectivitySensor(CoordinatorEntity, BinarySensorEntity):
+class SenquipCANPortConnectivitySensor(SenquipEntity, BinarySensorEntity):
     """Binary sensor showing whether a CAN bus port is online."""
 
-    _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -119,7 +117,7 @@ class SenquipCANPortConnectivitySensor(CoordinatorEntity, BinarySensorEntity):
         )
 
 
-class SenquipCANRunningSensor(CoordinatorEntity, BinarySensorEntity):
+class SenquipCANRunningSensor(SenquipEntity, BinarySensorEntity):
     """Binary sensor showing whether the engine on a CAN port is running.
 
     On while the port reports an engine speed above zero. A port that reports
@@ -130,7 +128,6 @@ class SenquipCANRunningSensor(CoordinatorEntity, BinarySensorEntity):
     windows on history graphs.
     """
 
-    _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.RUNNING
 
     def __init__(

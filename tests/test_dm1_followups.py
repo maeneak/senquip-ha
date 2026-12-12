@@ -357,7 +357,7 @@ class TestDM1StateLifecycle:
     def test_device_offline_resets_dm1_sources(self):
         """An ECU switched off overnight must not reappear in the morning."""
         from unittest.mock import MagicMock
-        from custom_components.senquip import SenquipDataCoordinator
+        from custom_components.senquip.coordinator import SenquipDataCoordinator
         from tests.ha_stubs import ConfigEntry
 
         selected = sorted(ALL_DM1)
