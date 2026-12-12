@@ -48,6 +48,7 @@ from .const import (
     deserialize_port_configs,
     serialize_port_configs,
 )
+from .payloads import own_payload
 from .signal_keys import normalize_selected_signals
 
 _LOGGER = logging.getLogger(__name__)
@@ -546,12 +547,137 @@ def _retained_signal_options(
     return options
 
 
-class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class _DiscoveryError(Exception):
+    """Discovery got no usable payload. ``reason`` is the form's error key."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+async def _async_wait_for_payload(hass: Any, topic: str, device_id: str | None = None) -> Any:
+    """Return the first usable message published on a topic.
+
+    Without ``device_id`` that is the first JSON message, whatever it holds.
+    With one it is that device's payload (see ``own_payload``): messages from
+    another Senquip, and JSON that is no payload, are passed over.
+
+    Raises _DiscoveryError when MQTT is not ready or nothing usable arrives
+    in time. The reason says what did arrive, if anything.
+    """
+    received = asyncio.Event()
+    payload_holder: dict[str, Any] = {}
+    passed_over: set[str] = set()
+
+    @callback
+    def on_message(msg: mqtt.models.ReceiveMessage) -> None:
+        try:
+            data = json.loads(msg.payload)
+        except (json.JSONDecodeError, ValueError):
+            _LOGGER.debug("Non-JSON message on %s during discovery", msg.topic)
+            passed_over.add("invalid_payload")
+            return
+        if device_id is not None:
+            data, other_id = own_payload(data, device_id)
+            if data is None:
+                passed_over.add("invalid_payload" if other_id is None else "wrong_device")
+                return
+        payload_holder["data"] = data
+        received.set()
+
+    if not await mqtt.async_wait_for_mqtt_client(hass):
+        raise _DiscoveryError("mqtt_unavailable")
+
+    unsub = await mqtt.async_subscribe(hass, topic, on_message, qos=0)
+    try:
+        async with asyncio.timeout(DISCOVERY_TIMEOUT):
+            await received.wait()
+    except TimeoutError as err:
+        for reason in ("wrong_device", "invalid_payload"):
+            if reason in passed_over:
+                raise _DiscoveryError(reason) from err
+        raise _DiscoveryError("no_data") from err
+    finally:
+        unsub()
+    return payload_holder["data"]
+
+
+def _discovery_failure(err: BaseException) -> str:
+    """Return the error key for a failed discovery task, logging the unexpected."""
+    if isinstance(err, _DiscoveryError):
+        _LOGGER.debug("Discovery failed: %s", err.reason)
+        return err.reason
+    _LOGGER.error("Discovery failed", exc_info=err)
+    return "unknown"
+
+
+class _DiscoverySteps:
+    """The ``discover`` and ``discovery_failed`` steps of both flows.
+
+    A flow supplies ``_async_discover`` and names, in ``_after_discovery``,
+    the step that follows a discovery that worked.
+    """
+
+    _after_discovery: str
+    _discovery_task: asyncio.Task | None = None
+    _discovery_error = "no_data"
+    # Whether the progress screen has been returned for the current task
+    _discovery_progress_shown = False
+
+    async def async_step_discover(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        if self._discovery_task is None:
+            self._discovery_task = self.hass.async_create_task(
+                self._async_discover(),
+                "Senquip MQTT discovery",
+            )
+            self._discovery_progress_shown = False
+
+        if not self._discovery_task.done():
+            self._discovery_progress_shown = True
+            return self.async_show_progress(
+                step_id="discover",
+                progress_action="discovering",
+                progress_task=self._discovery_task,
+            )
+
+        next_step = self._after_discovery
+        try:
+            await self._discovery_task
+        except Exception as err:  # noqa: BLE001 - every failure ends in the retry form
+            self._discovery_error = _discovery_failure(err)
+            next_step = "discovery_failed"
+        self._discovery_task = None
+
+        if self._discovery_progress_shown:
+            return self.async_show_progress_done(next_step_id=next_step)
+        # The task ended before any progress was shown: without an MQTT
+        # integration it fails at once. Home Assistant follows "progress done"
+        # by calling the next step with the input of this call, which
+        # discovery_failed would take as a request to retry, without end.
+        # Nothing is on screen to be done with, so go to the step directly
+        return await getattr(self, f"async_step_{next_step}")()
+
+    async def async_step_discovery_failed(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        if user_input is not None:
+            self._discovery_task = None
+            return await self.async_step_discover()
+        return self.async_show_form(
+            step_id="discovery_failed", errors={"base": self._discovery_error}
+        )
+
+
+class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAIN):
     """Handle config flow for Senquip Telemetry."""
 
     # An entry saved with a lower minor version goes through async_migrate_entry
     VERSION = CONFIG_ENTRY_VERSION
     MINOR_VERSION = CONFIG_ENTRY_MINOR_VERSION
+
+    _after_discovery = "discovered"
 
     @staticmethod
     @callback
@@ -569,7 +695,6 @@ class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._discovered_ports: dict[str, DiscoveredPort] = {}
         self._available_profiles: dict[str, CANProfile] = {}
         self._port_configs = build_default_port_configs()
-        self._discovery_task: asyncio.Task | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -589,39 +714,17 @@ class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_discover(
+    async def async_step_discovered(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        if self._discovery_task is None:
-            self._discovery_task = self.hass.async_create_task(
-                self._async_discover(),
-                "Senquip MQTT discovery",
-            )
+        """Refuse a Senquip that is already set up, then go on to its ports.
 
-        if not self._discovery_task.done():
-            return self.async_show_progress(
-                step_id="discover",
-                progress_action="discovering",
-                progress_task=self._discovery_task,
-            )
-
-        try:
-            await self._discovery_task
-        except (TimeoutError, Exception):
-            _LOGGER.exception("Discovery failed")
-            self._discovery_task = None
-            return self.async_show_progress_done(next_step_id="discovery_failed")
-
-        self._discovery_task = None
-        return self.async_show_progress_done(next_step_id="configure_ports")
-
-    async def async_step_discovery_failed(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        if user_input is not None:
-            self._discovery_task = None
-            return await self.async_step_discover()
-        return self.async_show_form(step_id="discovery_failed")
+        A step of its own, because a progress step may only end in "progress
+        done": the abort has to be raised by the step that follows it.
+        """
+        await self.async_set_unique_id(self._device_id)
+        self._abort_if_unique_id_configured()
+        return await self.async_step_configure_ports()
 
     async def async_step_configure_ports(
         self, user_input: dict[str, Any] | None = None
@@ -767,40 +870,24 @@ class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def _async_discover(self) -> None:
-        received = asyncio.Event()
-        payload_holder: dict[str, Any] = {}
-
-        @callback
-        def on_message(msg: mqtt.models.ReceiveMessage) -> None:
-            try:
-                payload_holder["data"] = json.loads(msg.payload)
-                received.set()
-            except (json.JSONDecodeError, ValueError):
-                _LOGGER.debug("Non-JSON message on %s during discovery", msg.topic)
-
-        if not await mqtt.async_wait_for_mqtt_client(self.hass):
-            raise RuntimeError("MQTT client not available")
-
-        unsub = await mqtt.async_subscribe(self.hass, self._mqtt_topic, on_message, qos=0)
-        try:
-            async with asyncio.timeout(DISCOVERY_TIMEOUT):
-                await received.wait()
-        finally:
-            unsub()
-
-        raw_payload = payload_holder["data"]
+        raw_payload = await _async_wait_for_payload(self.hass, self._mqtt_topic)
         if isinstance(raw_payload, list):
-            if not raw_payload:
-                raise RuntimeError("Empty array received")
-            device_payload = raw_payload[0]
+            device_payload = raw_payload[0] if raw_payload else None
         else:
             device_payload = raw_payload
         if not isinstance(device_payload, dict):
-            raise RuntimeError("Unexpected payload format")
+            raise _DiscoveryError("invalid_payload")
 
-        self._device_id = str(device_payload.get("deviceid", "unknown"))
-        await self.async_set_unique_id(self._device_id)
-        self._abort_if_unique_id_configured()
+        # The device ID is the entry's unique ID: without one, two Senquips
+        # could not be told apart
+        device_id = device_payload.get("deviceid")
+        if (
+            isinstance(device_id, bool)
+            or not isinstance(device_id, (str, int))
+            or not str(device_id).strip()
+        ):
+            raise _DiscoveryError("no_device_id")
+        self._device_id = str(device_id)
 
         self._device_payload = device_payload
         active_ports = _detect_active_ports(device_payload)
@@ -816,8 +903,10 @@ class SenquipConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._discovered_signals, _ = _classify_payload(device_payload, self._port_configs, {})
 
 
-class SenquipOptionsFlow(config_entries.OptionsFlow):
+class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
     """Options flow for Senquip Telemetry."""
+
+    _after_discovery = "configure_ports"
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._config_entry = config_entry
@@ -827,7 +916,6 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         self._available_profiles: dict[str, CANProfile] = {}
         self._port_configs = deserialize_port_configs(config_entry.data.get(CONF_PORT_CONFIGS))
         self._silent_ports: list[str] = []
-        self._discovery_task: asyncio.Task | None = None
         # Live sample, and CAN frames the coordinator recorded earlier
         self._live_payload: dict[str, Any] | None = None
         self._cached_frames: dict[str, list[dict[str, Any]]] = {}
@@ -902,40 +990,6 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         return await self.async_step_discover()
-
-    async def async_step_discover(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        if self._discovery_task is None:
-            self._discovery_task = self.hass.async_create_task(
-                self._async_discover(),
-                "Senquip MQTT options discovery",
-            )
-
-        if not self._discovery_task.done():
-            return self.async_show_progress(
-                step_id="discover",
-                progress_action="discovering",
-                progress_task=self._discovery_task,
-            )
-
-        try:
-            await self._discovery_task
-        except (TimeoutError, Exception):
-            _LOGGER.exception("Options discovery failed")
-            self._discovery_task = None
-            return self.async_show_progress_done(next_step_id="discovery_failed")
-
-        self._discovery_task = None
-        return self.async_show_progress_done(next_step_id="configure_ports")
-
-    async def async_step_discovery_failed(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        if user_input is not None:
-            self._discovery_task = None
-            return await self.async_step_discover()
-        return self.async_show_form(step_id="discovery_failed")
 
     async def async_step_configure_ports(
         self, user_input: dict[str, Any] | None = None
@@ -1160,43 +1214,11 @@ class SenquipOptionsFlow(config_entries.OptionsFlow):
         )
 
     async def _async_discover(self) -> None:
-        received = asyncio.Event()
-        payload_holder: dict[str, Any] = {}
-        mqtt_topic = self._config_entry.data[CONF_MQTT_TOPIC]
-
-        @callback
-        def on_message(msg: mqtt.models.ReceiveMessage) -> None:
-            try:
-                payload_holder["data"] = json.loads(msg.payload)
-                received.set()
-            except (json.JSONDecodeError, ValueError):
-                pass
-
-        if not await mqtt.async_wait_for_mqtt_client(self.hass):
-            raise RuntimeError("MQTT client not available")
-
-        unsub = await mqtt.async_subscribe(self.hass, mqtt_topic, on_message, qos=0)
-        try:
-            async with asyncio.timeout(DISCOVERY_TIMEOUT):
-                await received.wait()
-        finally:
-            unsub()
-
-        raw_payload = payload_holder["data"]
-        if isinstance(raw_payload, list):
-            if not raw_payload:
-                raise RuntimeError("Empty array received")
-            device_payload = None
-            for item in raw_payload:
-                if isinstance(item, dict) and item.get("deviceid") == self._device_id:
-                    device_payload = item
-                    break
-            if device_payload is None:
-                device_payload = raw_payload[0]
-        else:
-            device_payload = raw_payload
-        if not isinstance(device_payload, dict):
-            raise RuntimeError("Unexpected payload format")
+        # Only this Senquip's own payload: ports and signals must not be
+        # built from another device that publishes on the same topic
+        device_payload = await _async_wait_for_payload(
+            self.hass, self._config_entry.data[CONF_MQTT_TOPIC], str(self._device_id)
+        )
 
         self._live_payload = device_payload
         self._load_cached_frames()

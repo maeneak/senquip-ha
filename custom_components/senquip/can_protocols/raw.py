@@ -117,6 +117,11 @@ class RawCANProtocol:
     def reset_runtime_state(self, decoder: Any) -> None:
         """Raw protocols keep no state between payloads."""
 
+    def engine_speed(self, frames: list[dict[str, Any]], decoder: Any) -> float | None:
+        """Raw frames are not interpreted, so no engine speed is known."""
+        del frames, decoder
+        return None
+
     def is_signal_decodable(self, signal_key: str, decoder: Any) -> bool:
         """Raw protocols produce a value for any raw key of their own protocol."""
         del decoder

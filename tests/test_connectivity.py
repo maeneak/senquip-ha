@@ -5,8 +5,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 from custom_components.senquip.binary_sensor import (
-    SenquipCANDeviceActiveSensor,
     SenquipCANPortConnectivitySensor,
+    SenquipCANRunningSensor,
     SenquipDeviceConnectivitySensor,
 )
 
@@ -17,12 +17,16 @@ class _FakeCoordinator:
     def __init__(self):
         self._device_online = False
         self._can_port_available: dict[str, bool] = {}
+        self._engine_running: dict[str, bool] = {}
 
     def is_device_online(self) -> bool:
         return self._device_online
 
     def is_can_port_available(self, port_id: str) -> bool:
         return self._can_port_available.get(port_id, True)
+
+    def is_engine_running(self, port_id: str) -> bool:
+        return self._engine_running.get(port_id, False)
 
 
 # ---------------------------------------------------------------------------
@@ -87,46 +91,52 @@ class TestCANPortConnectivity:
 
 
 # ---------------------------------------------------------------------------
-# CAN device active sensor
+# Running sensor
 # ---------------------------------------------------------------------------
 
 
-class TestCANDeviceActive:
-    def test_off_when_device_offline(self):
-        coord = _FakeCoordinator()
-        coord._device_online = False
-        coord._can_port_available["can1"] = True
-        sensor = SenquipCANDeviceActiveSensor(coord, "dev1", "My Senquip", "can1")
-        assert sensor.is_on is False
+class TestCANRunning:
+    """The sensor shows what the coordinator says about the port's engine.
 
-    def test_off_when_port_has_no_data(self):
-        coord = _FakeCoordinator()
-        coord._device_online = True
-        coord._can_port_available["can1"] = False
-        sensor = SenquipCANDeviceActiveSensor(coord, "dev1", "My Senquip", "can1")
-        assert sensor.is_on is False
+    The rule itself (engine speed above zero) is tested in
+    tests/test_engine_running.py.
+    """
 
-    def test_on_when_device_online_and_port_active(self):
+    def test_off_when_the_engine_is_not_running(self):
         coord = _FakeCoordinator()
         coord._device_online = True
         coord._can_port_available["can1"] = True
-        sensor = SenquipCANDeviceActiveSensor(coord, "dev1", "My Senquip", "can1")
+        coord._engine_running["can1"] = False
+        sensor = SenquipCANRunningSensor(coord, "dev1", "My Senquip", "can1")
+        assert sensor.is_on is False
+
+    def test_on_when_the_engine_is_running(self):
+        coord = _FakeCoordinator()
+        coord._engine_running["can1"] = True
+        sensor = SenquipCANRunningSensor(coord, "dev1", "My Senquip", "can1")
         assert sensor.is_on is True
 
-    def test_unique_id(self):
+    def test_follows_its_own_port(self):
         coord = _FakeCoordinator()
-        sensor = SenquipCANDeviceActiveSensor(coord, "dev1", "My Senquip", "can2")
+        coord._engine_running["can1"] = True
+        sensor = SenquipCANRunningSensor(coord, "dev1", "My Senquip", "can2")
+        assert sensor.is_on is False
+
+    def test_unique_id_is_the_one_device_active_had(self):
+        """Renamed in 0.12.0: the ID must not change, or the entity is recreated."""
+        coord = _FakeCoordinator()
+        sensor = SenquipCANRunningSensor(coord, "dev1", "My Senquip", "can2")
         assert sensor._attr_unique_id == "dev1_can2_device_active"
 
     def test_name(self):
         coord = _FakeCoordinator()
-        sensor = SenquipCANDeviceActiveSensor(coord, "dev1", "My Senquip", "can1")
-        assert sensor._attr_name == "Device Active"
+        sensor = SenquipCANRunningSensor(coord, "dev1", "My Senquip", "can1")
+        assert sensor._attr_name == "Running"
 
     def test_no_entity_category(self):
-        """Device active sensor should NOT be diagnostic — visible in dashboards."""
+        """The running sensor should NOT be diagnostic — visible in dashboards."""
         coord = _FakeCoordinator()
-        sensor = SenquipCANDeviceActiveSensor(coord, "dev1", "My Senquip", "can1")
+        sensor = SenquipCANRunningSensor(coord, "dev1", "My Senquip", "can1")
         assert not hasattr(sensor, "_attr_entity_category") or sensor._attr_entity_category is None
 
 
