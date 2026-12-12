@@ -281,6 +281,12 @@ class TestPlatformEntities:
                 registry_id if _is_port_device(info) else None
             )
 
+    def test_no_entity_is_polled(self):
+        """Every entity gets its data from the coordinator."""
+        entities = _set_up().entities
+        assert len(entities) == 12
+        assert [entity for entity in entities if entity.should_poll] == []
+
     def test_both_fault_history_sensors_are_linked(self, with_via_device_id):
         histories = [
             e for e in _set_up().added["sensor"] if isinstance(e, SenquipDM1FaultHistorySensor)
