@@ -13,6 +13,7 @@ from custom_components.senquip.config_flow import (
 from custom_components.senquip.const import build_default_port_configs
 from custom_components.senquip.signal_keys import LEGACY_SELECTED_SENSORS_KEY
 from tests.ha_stubs import start_options_flow
+from tests.signal_form import unplaced_input
 
 
 def test_configure_ports_shows_active_can_fields():
@@ -54,7 +55,7 @@ def test_select_signals_persists_new_schema():
     flow._port_configs = build_default_port_configs({"can1": True, "internal": True})
     result = asyncio.run(
         flow.async_step_select_signals(
-            {"selected_signals": ["internal.main.vsys", "can.can1.j1939.spn190"]}
+            unplaced_input(["internal.main.vsys", "can.can1.j1939.spn190"])
         )
     )
     assert result["data"]["selected_signals"] == [

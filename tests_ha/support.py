@@ -146,3 +146,45 @@ def errors(caplog) -> list[str]:
         for record in caplog.records
         if record.levelname in ("ERROR", "CRITICAL")
     ]
+
+
+# ── The Select Signals form ─────────────────────────────────────────────
+# It has a section for the Senquip and one for each CAN port, a port's section
+# has a list for each kind of signal, and unrecognised frames are in a section
+# of their own. These find a signal wherever it is listed.
+
+
+def form_lists(result: dict[str, Any]) -> dict[tuple[str, str], tuple[Any, Any]]:
+    """Every list of the form, by section and field: its key and its selector."""
+    return {
+        (str(section_key), str(field)): (field, selector)
+        for section_key, part in result["data_schema"].schema.items()
+        for field, selector in part.schema.schema.items()
+    }
+
+
+def offered(result: dict[str, Any], section: str | None = None) -> dict[str, str]:
+    """The label of every signal the form offers, by key; of one section if given."""
+    return {
+        option["value"]: option["label"]
+        for (in_section, _), (_, selector) in form_lists(result).items()
+        if section in (None, in_section)
+        for option in selector.config["options"]
+    }
+
+
+def ticked(result: dict[str, Any]) -> list[str]:
+    """The signals that are ticked when the form opens."""
+    return [key for field, _ in form_lists(result).values() for key in field.default()]
+
+
+def signal_input(result: dict[str, Any], chosen: list[str]) -> dict[str, dict[str, list[str]]]:
+    """What a user sends who ticks exactly these signals."""
+    data: dict[str, dict[str, list[str]]] = {}
+    left = list(chosen)
+    for (section, field), (_, selector) in form_lists(result).items():
+        here = [option["value"] for option in selector.config["options"]]
+        data.setdefault(section, {})[field] = [key for key in chosen if key in here]
+        left = [key for key in left if key not in here]
+    assert not left, f"the form does not offer {left}"
+    return data

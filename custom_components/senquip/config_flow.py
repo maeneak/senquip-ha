@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,7 +30,14 @@ if TYPE_CHECKING:
 
 from .can_catalogue import CANFrameCatalogue
 from .can_profiles.loader import CANProfile, discover_profiles
-from .can_protocols.base import is_all_ff_sample
+from .can_protocols.base import (
+    SIGNAL_KIND_FAULT,
+    SIGNAL_KIND_FRAME,
+    SIGNAL_KIND_MEASUREMENT,
+    SIGNAL_KIND_STATE,
+    SIGNAL_KIND_UNRECOGNISED,
+    is_all_ff_sample,
+)
 from .can_protocols.registry import get_can_protocol, list_can_protocol_options
 from .const import (
     CAN_PORTS,
@@ -44,6 +52,7 @@ from .const import (
     CONFIG_ENTRY_VERSION,
     DISCOVERY_TIMEOUT,
     DOMAIN,
+    INTERNAL_NOT_RECOMMENDED,
     KNOWN_INTERNAL_SENSORS,
     KNOWN_PORT_FAMILIES,
     PORT_DISPLAY_NAMES,
@@ -76,7 +85,10 @@ class DiscoveredSignal:
     name: str
     sample_value: Any
     unit: str | None
+    # One of the recommended set: ticked when its port is set up
     default_selected: bool
+    # For a CAN signal, which of its port's lists it is in (SIGNAL_KIND_*)
+    kind: str = ""
 
 
 @dataclass
@@ -184,6 +196,7 @@ def _classify_payload(
                     sample_value=signal.sample_value,
                     unit=signal.unit,
                     default_selected=signal.default_selected,
+                    kind=protocol.signal_kind(signal.key, decoder),
                 )
                 for signal in signals
             ]
@@ -217,7 +230,7 @@ def _classify_payload(
                     name=name,
                     sample_value=value,
                     unit=unit,
-                    default_selected=True,
+                    default_selected=key not in INTERNAL_NOT_RECOMMENDED,
                 )
             )
 
@@ -303,34 +316,69 @@ def _ports_form_schema(
     return flow.add_suggested_values_to_schema(schema, typed)
 
 
-UNRECOGNISED_SECTION = "unrecognised"
+# The Select Signals form: a section for the Senquip's own values, then for
+# each CAN port a section with a list for each kind of signal the port has,
+# and a section for the frames its decoder does not recognise
+SENQUIP_SECTION = "senquip"
+VALUES_FIELD = "values"
 RAW_SIGNALS_FIELD = "raw_signals"
 FORGET_HISTORY_FIELD = "forget_can_history"
+# The lists of a CAN port's section, in the order they are shown
+PORT_SIGNAL_FIELDS: tuple[str, ...] = (
+    SIGNAL_KIND_MEASUREMENT,
+    SIGNAL_KIND_STATE,
+    SIGNAL_KIND_FAULT,
+    SIGNAL_KIND_FRAME,
+)
 
 
-def _is_unrecognised_key(signal_key: str) -> bool:
-    """A J1939 raw PGN key: a frame the decoder could not interpret.
+def _raw_section(port_id: str) -> str:
+    """The key of the section that lists a port's unrecognised frames."""
+    return f"{port_id}_raw"
 
-    Raw-only protocols (NMEA 2000 etc.) also use raw keys, but there raw is
-    the protocol's normal output, so those stay in the main list.
+
+def _signal_place(signal_key: str, kind: str) -> tuple[str, str]:
+    """Return the section and the list of the form that a signal is in."""
+    parts = signal_key.split(".")
+    if parts[0] != "can" or len(parts) < 2:
+        return SENQUIP_SECTION, VALUES_FIELD
+    if kind == SIGNAL_KIND_UNRECOGNISED:
+        return _raw_section(parts[1]), RAW_SIGNALS_FIELD
+    return parts[1], kind if kind in PORT_SIGNAL_FIELDS else SIGNAL_KIND_MEASUREMENT
+
+
+def _port_headings(port_configs: dict[str, PortConfig]) -> dict[str, str]:
+    """What the section of each CAN port is headed: its name and the port.
+
+    The texts of the sections take these as ``{can1_name}`` and
+    ``{can2_name}``, so both are given whether or not a port is shown.
     """
-    return ".j1939.raw." in signal_key
+    headings: dict[str, str] = {}
+    for port_id in CAN_PORTS:
+        port = PORT_DISPLAY_NAMES.get(port_id, port_id)
+        config = port_configs.get(port_id)
+        name = config.name if config is not None else None
+        headings[f"{port_id}_name"] = f"{name} ({port})" if name else port
+    return headings
 
 
-def _signal_label(category: str, signal: DiscoveredSignal, seen: str | None = None) -> str:
+def _signal_label(signal: DiscoveredSignal, seen: str | None = None) -> str:
     """Option label: name, then the sample and, for recorded frames, when seen."""
     sample = signal.sample_value
+    if sample == "":
+        # A Senquip that has logged no event yet
+        sample = None
     detail: str | None = None
     if sample is not None and signal.unit:
         detail = f"{sample} {signal.unit}"
     elif sample is not None:
         detail = str(sample)
-    elif category.startswith("CAN"):
+    elif signal.key.startswith("can."):
         detail = "not available"
     parts = [part for part in (detail, seen) if part is not None]
     if not parts:
-        return f"{category}: {signal.name}"
-    return f"{category}: {signal.name} ({', '.join(parts)})"
+        return signal.name
+    return f"{signal.name} ({', '.join(parts)})"
 
 
 def _format_last_seen(seen: datetime, now: datetime) -> str:
@@ -421,100 +469,152 @@ def _has_sample(sample: Any) -> bool:
 
 
 @dataclass(frozen=True)
-class _SignalChoices:
-    """Select Signals options split into recognised signals and raw frames."""
+class _RetainedSignal:
+    """A selected signal that the sample did not have."""
 
+    key: str
+    name: str
+    kind: str = ""
+
+
+@dataclass(frozen=True)
+class _SignalGroup:
+    """One list of the Select Signals form."""
+
+    section: str
+    field: str
     options: list[SelectOptionDict]
     defaults: list[str]
-    raw_options: list[SelectOptionDict]
-    raw_defaults: list[str]
+
+
+@dataclass(frozen=True)
+class _SignalChoices:
+    """The lists of the Select Signals form, in the order they are shown."""
+
+    groups: list[_SignalGroup]
     hidden_empty: int = 0
+
+    @property
+    def keys(self) -> list[str]:
+        """Every signal the form offers."""
+        return [option["value"] for group in self.groups for option in group.options]
+
+    @property
+    def has_unrecognised(self) -> bool:
+        return any(group.field == RAW_SIGNALS_FIELD for group in self.groups)
+
+
+def _natural(text: str) -> list[Any]:
+    """Sort key that takes the numbers in a name as numbers: PGN 900 before PGN 65300."""
+    return [
+        (0, int(part), "") if part.isdigit() else (1, 0, part)
+        for part in re.split(r"(\d+)", text.casefold())
+        if part
+    ]
 
 
 def _signal_choices(
     discovered: dict[str, list[DiscoveredSignal]],
     is_default: Any,
     keep_keys: set[str],
-    retained: list[SelectOptionDict] | None = None,
+    retained: list[_RetainedSignal] | None = None,
     seen: dict[str, str] | None = None,
 ) -> _SignalChoices:
-    """Build Select Signals options from discovered signals.
+    """Sort the discovered signals into the lists of the Select Signals form.
 
-    Unrecognised J1939 frames go to their own section. Those whose sample is
-    all 0xFF carry no data and are hidden, unless already selected (``keep_keys``).
-    ``retained`` options (selected before, absent from the sample) are added ticked.
-    ``seen`` gives, for signals found only in recorded frames, when they were seen.
+    Each list is in the order of its names, but for the fault fields, which
+    keep the order they come in. Unrecognised J1939 frames whose sample is
+    all 0xFF carry no data and are hidden, unless already selected
+    (``keep_keys``). ``retained`` signals (selected before, absent from the
+    sample) are added ticked. ``seen`` gives, for signals found only in
+    recorded frames, when they were seen.
     """
     seen = seen or {}
     hidden_empty = 0
-    entries: list[tuple[SelectOptionDict, bool]] = []
-    for category, signals in discovered.items():
+    # By section and list: the name to sort by, the option, and its tick
+    listed: dict[tuple[str, str], list[tuple[str, SelectOptionDict, bool]]] = {}
+    for signals in discovered.values():
         for signal in signals:
             if (
-                _is_unrecognised_key(signal.key)
+                signal.kind == SIGNAL_KIND_UNRECOGNISED
                 and is_all_ff_sample(signal.sample_value)
                 and signal.key not in keep_keys
             ):
                 hidden_empty += 1
                 continue
-            entries.append(
-                (
-                    SelectOptionDict(
-                        value=signal.key,
-                        label=_signal_label(category, signal, seen.get(signal.key)),
-                    ),
-                    bool(is_default(signal)),
-                )
+            option = SelectOptionDict(
+                value=signal.key, label=_signal_label(signal, seen.get(signal.key))
             )
-    entries.extend((option, True) for option in retained or [])
+            listed.setdefault(_signal_place(signal.key, signal.kind), []).append(
+                (signal.name, option, bool(is_default(signal)))
+            )
+    for signal in retained or []:
+        option = SelectOptionDict(
+            value=signal.key, label=f"{signal.name} (not reporting now)"
+        )
+        listed.setdefault(_signal_place(signal.key, signal.kind), []).append(
+            (signal.name, option, True)
+        )
 
-    options: list[SelectOptionDict] = []
-    defaults: list[str] = []
-    raw_options: list[SelectOptionDict] = []
-    raw_defaults: list[str] = []
-    for option, selected in entries:
-        raw = _is_unrecognised_key(option["value"])
-        (raw_options if raw else options).append(option)
-        if selected:
-            (raw_defaults if raw else defaults).append(option["value"])
-    return _SignalChoices(options, defaults, raw_options, raw_defaults, hidden_empty)
+    places = [(SENQUIP_SECTION, VALUES_FIELD)]
+    for port_id in CAN_PORTS:
+        places += [(port_id, field) for field in PORT_SIGNAL_FIELDS]
+        places.append((_raw_section(port_id), RAW_SIGNALS_FIELD))
+    groups: list[_SignalGroup] = []
+    for place in places:
+        entries = listed.get(place)
+        if not entries:
+            continue
+        if place[1] != SIGNAL_KIND_FAULT:
+            entries = sorted(entries, key=lambda entry: _natural(entry[0]))
+        groups.append(
+            _SignalGroup(
+                section=place[0],
+                field=place[1],
+                options=[option for _, option, _ in entries],
+                defaults=[option["value"] for _, option, ticked in entries if ticked],
+            )
+        )
+    return _SignalChoices(groups, hidden_empty)
 
 
 def _signal_schema(choices: _SignalChoices) -> vol.Schema:
-    """Select Signals form: recognised signals, then a section of raw frames."""
-    schema: dict[Any, Any] = {
-        vol.Required("selected_signals", default=choices.defaults): SelectSelector(
+    """Select Signals form: a section for each group of lists.
+
+    A section of unrecognised frames is closed unless one of them is ticked.
+    """
+    fields: dict[str, dict[Any, Any]] = {}
+    ticked: set[str] = set()
+    for group in choices.groups:
+        fields.setdefault(group.section, {})[
+            vol.Optional(group.field, default=group.defaults)
+        ] = SelectSelector(
             SelectSelectorConfig(
-                options=choices.options,
+                options=group.options,
                 multiple=True,
                 mode=SelectSelectorMode.LIST,
             )
         )
-    }
-    if choices.raw_options:
-        schema[vol.Required(UNRECOGNISED_SECTION)] = section(
-            vol.Schema(
-                {
-                    vol.Optional(RAW_SIGNALS_FIELD, default=choices.raw_defaults): SelectSelector(
-                        SelectSelectorConfig(
-                            options=choices.raw_options,
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    )
-                }
-            ),
-            {"collapsed": not choices.raw_defaults},
-        )
-    return vol.Schema(schema)
+        if group.defaults:
+            ticked.add(group.section)
+    raw_sections = {_raw_section(port_id) for port_id in CAN_PORTS}
+    return vol.Schema(
+        {
+            vol.Required(key): section(
+                vol.Schema(lists),
+                {"collapsed": key in raw_sections and key not in ticked},
+            )
+            for key, lists in fields.items()
+        }
+    )
 
 
 def _unrecognised_note(choices: _SignalChoices) -> str:
     parts: list[str] = []
-    if choices.raw_options:
+    if choices.has_unrecognised:
         parts.append(
-            "Frames the decoder does not recognise are listed as raw data under "
-            "*Unrecognised CAN frames*."
+            "Frames the decoder does not recognise are listed as raw data in the "
+            "*unrecognised frames* section of their port."
         )
     if choices.hidden_empty:
         count = choices.hidden_empty
@@ -528,32 +628,24 @@ def _unrecognised_note(choices: _SignalChoices) -> str:
 
 
 def _selected_from_input(user_input: dict[str, Any]) -> list[str]:
-    """Selected keys from the main list plus the unrecognised-frames section."""
-    selected = list(user_input.get("selected_signals", []))
-    raw_section = user_input.get(UNRECOGNISED_SECTION) or {}
-    for key in raw_section.get(RAW_SIGNALS_FIELD, []):
-        if key not in selected:
-            selected.append(key)
-    return selected
+    """Return the ticked keys of every list of the form, in the form's order."""
+    selected: dict[str, None] = {}
+    for lists in user_input.values():
+        if not isinstance(lists, dict):
+            continue
+        for keys in lists.values():
+            if isinstance(keys, list):
+                selected.update(dict.fromkeys(keys))
+    return list(selected)
 
 
-def _signal_category(signal_key: str) -> str:
-    """Return the Select Signals category label for a canonical signal key."""
-    parts = signal_key.split(".")
-    if parts[0] == "can" and len(parts) > 1:
-        return parts[1].upper()
-    if parts[0] == "event":
-        return "Events"
-    return "Internal"
-
-
-def _retained_signal_options(
+def _retained_signals(
     selected: list[str],
     discovered_keys: set[str],
     port_configs: dict[str, PortConfig],
     available_profiles: dict[str, CANProfile],
-) -> list[SelectOptionDict]:
-    """Build options for selected signals that were missing from the sample.
+) -> list[_RetainedSignal]:
+    """Return the selected signals that were missing from the sample.
 
     These stay ticked so saving the options flow does not delete their
     entities because a port was silent or a frame was not sent at that moment.
@@ -561,12 +653,13 @@ def _retained_signal_options(
     and the port's decoder (with its current profiles) can still produce it.
     """
     runtimes: dict[str, tuple[Any, Any] | None] = {}
-    options: list[SelectOptionDict] = []
+    retained: list[_RetainedSignal] = []
     for key in selected:
         if key in discovered_keys:
             continue
         parts = key.split(".")
         name = key
+        kind = ""
         if parts[0] == "can":
             if len(parts) < 4:
                 continue
@@ -587,19 +680,15 @@ def _retained_signal_options(
                 name = protocol.resolve_signal_meta(key, decoder).name
             except (ValueError, IndexError):
                 name = key
+            kind = protocol.signal_kind(key, decoder)
         elif key == "event.main.last":
             name = "Last Event"
         elif key.startswith("internal.main."):
             json_key = key.removeprefix("internal.main.")
             meta = KNOWN_INTERNAL_SENSORS.get(json_key)
             name = meta.name if meta else json_key.replace("_", " ").title()
-        options.append(
-            SelectOptionDict(
-                value=key,
-                label=f"{_signal_category(key)}: {name} (not reporting now)",
-            )
-        )
-    return options
+        retained.append(_RetainedSignal(key=key, name=name, kind=kind))
+    return retained
 
 
 class _DiscoveryError(Exception):
@@ -924,10 +1013,11 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
             step_id="select_signals",
             data_schema=_signal_schema(choices),
             description_placeholders={
-                "signal_count": str(len(choices.options) + len(choices.raw_options)),
+                "signal_count": str(len(choices.keys)),
                 "device_id": self._device_id,
                 "unrecognised_note": _unrecognised_note(choices),
                 "can_note": can_note,
+                **_port_headings(self._port_configs),
             },
         )
 
@@ -1254,30 +1344,51 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         discovered_keys = {
             signal.key for signals in self._discovered_signals.values() for signal in signals
         }
-        retained = _retained_signal_options(
+        retained = _retained_signals(
             previous_selected,
             discovered_keys,
             self._port_configs,
             self._available_profiles,
         )
+        # A CAN port switched on in this run, or given another protocol, is
+        # set up like a new one: its recommended signals are ticked, those
+        # that only recorded frames give as well
+        saved_ports = deserialize_port_configs(self.config_entry.data.get(CONF_PORT_CONFIGS))
+        new_ports = {
+            port_id
+            for port_id in CAN_PORTS
+            if (now_config := self._port_configs.get(port_id)) is not None
+            and now_config.active
+            and not (
+                saved_ports[port_id].active
+                and saved_ports[port_id].protocol == now_config.protocol
+            )
+        }
+
+        def on_a_new_port(signal: DiscoveredSignal) -> bool:
+            parts = signal.key.split(".")
+            return parts[0] == "can" and len(parts) > 1 and parts[1] in new_ports
+
         now = datetime.now(timezone.utc)
         seen = {key: _format_last_seen(when, now) for key, when in self._recorded_times.items()}
         choices = _signal_choices(
             self._discovered_signals,
-            # Signals only recorded frames give are never ticked unless selected before
+            # On a port that was set up before, only what is selected is
+            # ticked. An entry with no signal at all opens like setup, but a
+            # signal only recorded frames give is not ticked for that
             lambda signal: signal.key in current_selected
             or (
-                not current_selected
-                and signal.default_selected
-                and signal.key not in self._recorded_only
+                signal.default_selected
+                and (
+                    on_a_new_port(signal)
+                    or (not current_selected and signal.key not in self._recorded_only)
+                )
             ),
             current_selected,
             retained,
             seen,
         )
-        recorded = sum(
-            1 for option in [*choices.options, *choices.raw_options] if option["value"] in seen
-        )
+        recorded = sum(1 for key in choices.keys if key in seen)
         recorded_note = ""
         if recorded:
             subject = "1 signal is" if recorded == 1 else f"{recorded} signals are"
@@ -1297,7 +1408,7 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
                 "They stay selected; untick any you no longer want."
             )
 
-        shown = len(choices.options) + len(choices.raw_options) - len(retained)
+        shown = len(choices.keys) - len(retained)
         return self.async_show_form(
             step_id="select_signals",
             data_schema=_signal_schema(choices),
@@ -1307,6 +1418,7 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
                 "retained_note": retained_note,
                 "recorded_note": recorded_note,
                 "unrecognised_note": _unrecognised_note(choices),
+                **_port_headings(self._port_configs),
             },
         )
 

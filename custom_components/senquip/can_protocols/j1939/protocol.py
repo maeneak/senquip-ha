@@ -16,8 +16,16 @@ from ...const import (
     spn_display_precision,
 )
 from ...can_profiles.loader import CANProfile
-from ..base import PortDecode, ProtocolDiscoveredSignal, is_all_ff_sample
-from .database import PGN_DATABASE, SPN_DATABASE
+from ..base import (
+    SIGNAL_KIND_FAULT,
+    SIGNAL_KIND_MEASUREMENT,
+    SIGNAL_KIND_STATE,
+    SIGNAL_KIND_UNRECOGNISED,
+    PortDecode,
+    ProtocolDiscoveredSignal,
+    is_all_ff_sample,
+)
+from .database import NOT_RECOMMENDED_SPNS, PGN_DATABASE, SPN_DATABASE
 from .decoder import (
     DM1_PGN,
     DM53_PGN,
@@ -331,7 +339,10 @@ class J1939CANProtocol:
                             name=name,
                             sample_value=spn_value,
                             unit=unit,
-                            default_selected=spn_value is not None,
+                            # Recommended: it has a value, and it is not one
+                            # of the signals that few want
+                            default_selected=spn_value is not None
+                            and spn_num not in NOT_RECOMMENDED_SPNS,
                         )
                     )
             elif pgn in raw_index:
@@ -641,6 +652,21 @@ class J1939CANProtocol:
         """Forget tracked DM1 / DM53 sources (device offline / port unavailable)."""
         decoder.dm1_tracker.reset()
         decoder.dm53_tracker.reset()
+
+    def signal_kind(self, signal_key: str, decoder: J1939Decoder) -> str:
+        """Return the kind of a J1939 signal, for the lists of the flows."""
+        if ".dm1." in signal_key or ".dm53." in signal_key:
+            return SIGNAL_KIND_FAULT
+        if ".raw." in signal_key:
+            return SIGNAL_KIND_UNRECOGNISED
+        try:
+            spn_def = decoder.get_spn_def(int(signal_key.rsplit(".spn", 1)[1]))
+        except (IndexError, ValueError):
+            spn_def = None
+        if spn_def is not None and spn_def.states is None and spn_def.unit:
+            return SIGNAL_KIND_MEASUREMENT
+        # One of a list of states, a switch, or a number that counts nothing
+        return SIGNAL_KIND_STATE
 
     def is_signal_decodable(self, signal_key: str, decoder: J1939Decoder) -> bool:
         """Return whether the decoder can still produce values for a signal key.

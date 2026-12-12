@@ -40,13 +40,42 @@
             },
             "select_signals": {
                 "title": "Select Signals",
-                "description": "Found {signal_count} signals on device **{device_id}**. Select which signals to create.\n\n{unrecognised_note}\n\n{can_note}",
-                "data": {
-                    "selected_signals": "Signals"
-                },
+                "description": "Found {signal_count} signals on device **{device_id}**. The recommended ones are ticked: tick the signals you want as entities. You can change this later from **Configure**.\n\n{unrecognised_note}\n\n{can_note}",
                 "sections": {
-                    "unrecognised": {
-                        "name": "Unrecognised CAN frames",
+                    "senquip": {
+                        "name": "Senquip",
+                        "description": "What the Senquip measures itself, and its events.",
+                        "data": {
+                            "values": "Values"
+                        }
+                    },
+                    "can1": {
+                        "name": "{can1_name}",
+                        "data": {
+                            "measurements": "Measurements",
+                            "states": "States and switches",
+                            "faults": "Faults",
+                            "frames": "Frames"
+                        }
+                    },
+                    "can2": {
+                        "name": "{can2_name}",
+                        "data": {
+                            "measurements": "Measurements",
+                            "states": "States and switches",
+                            "faults": "Faults",
+                            "frames": "Frames"
+                        }
+                    },
+                    "can1_raw": {
+                        "name": "{can1_name}: unrecognised frames",
+                        "description": "Raw data from frames the decoder cannot interpret. Not selected by default.",
+                        "data": {
+                            "raw_signals": "Raw frames"
+                        }
+                    },
+                    "can2_raw": {
+                        "name": "{can2_name}: unrecognised frames",
                         "description": "Raw data from frames the decoder cannot interpret. Not selected by default.",
                         "data": {
                             "raw_signals": "Raw frames"
@@ -115,13 +144,42 @@
             },
             "select_signals": {
                 "title": "Select Signals",
-                "description": "Found {signal_count} signals on device **{device_id}**. Update your signal selection.\n\n{retained_note}\n\n{recorded_note}\n\n{unrecognised_note}",
-                "data": {
-                    "selected_signals": "Signals"
-                },
+                "description": "Found {signal_count} signals on device **{device_id}**. The signals you have now are ticked; for a CAN port switched on just now, the recommended ones are.\n\n{retained_note}\n\n{recorded_note}\n\n{unrecognised_note}",
                 "sections": {
-                    "unrecognised": {
-                        "name": "Unrecognised CAN frames",
+                    "senquip": {
+                        "name": "Senquip",
+                        "description": "What the Senquip measures itself, and its events.",
+                        "data": {
+                            "values": "Values"
+                        }
+                    },
+                    "can1": {
+                        "name": "{can1_name}",
+                        "data": {
+                            "measurements": "Measurements",
+                            "states": "States and switches",
+                            "faults": "Faults",
+                            "frames": "Frames"
+                        }
+                    },
+                    "can2": {
+                        "name": "{can2_name}",
+                        "data": {
+                            "measurements": "Measurements",
+                            "states": "States and switches",
+                            "faults": "Faults",
+                            "frames": "Frames"
+                        }
+                    },
+                    "can1_raw": {
+                        "name": "{can1_name}: unrecognised frames",
+                        "description": "Raw data from frames the decoder cannot interpret. Not selected by default.",
+                        "data": {
+                            "raw_signals": "Raw frames"
+                        }
+                    },
+                    "can2_raw": {
+                        "name": "{can2_name}: unrecognised frames",
                         "description": "Raw data from frames the decoder cannot interpret. Not selected by default.",
                         "data": {
                             "raw_signals": "Raw frames"

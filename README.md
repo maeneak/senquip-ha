@@ -123,12 +123,14 @@ Needs Home Assistant 2026.11 or newer.
    - Name each active CAN port after what is connected to it, for example `Main engine` or `Generator`. The port's device is called this, and its entities are named after it. Setup suggests the device name followed by `CAN 1` or `CAN 2`. A port whose name is left empty gets the Senquip's device name. Two ports cannot have the same name.
    - Select protocol per active CAN port.
    - Optionally select matching profile overlays for the selected protocol.
-6. In `Select Signals`, choose which signals/entities to create.
+6. In `Select Signals`, choose which signals/entities to create. The signals are sorted into sections, and the recommended ones are already ticked.
+   - **Senquip** has the device's own values (input voltage, temperature, movement hours, ...) and its last event
+   - Each CAN port has a section, headed by the port's name. A J1939 port has a list of **Measurements** (values with a unit), one of **States and switches** and one of **Faults**. A port whose protocol is not decoded has a list of **Frames**. Each list is in the order of the names
+   - Recommended is every signal that has a value at that moment, except a few that are rarely watched: the engine's clock, the cruise control and the driver's switches, detail of how the engine is controlled and its total revolutions, and of the Senquip its internal supply voltage, accelerometer and tilt, light, motion count, state and IP address. These are listed like the others: tick them to have them
    - A J1939 signal is listed, and its entity is called, by its name: `Engine Speed`. Only when two signals of a port have the same name, which a profile can cause, is the acronym of the message added to tell them apart: `Engine Speed (EEC1)`
-   - Recognised signals are in the main list. A J1939 signal the engine reports as not available is labelled `(not available)`
-   - Frames the J1939 decoder does not recognise are offered as raw data in a collapsed **Unrecognised CAN frames** section, not selected by default. Network frames (TP.CM, TP.DT, Request, ...) are named as such
+   - A J1939 signal the engine reports as not available is labelled `(not available)` and is not ticked
+   - Frames the J1939 decoder does not recognise are offered as raw data in a closed section below the port's, **unrecognised frames**, and are not ticked. Network frames (TP.CM, TP.DT, Request, ...) are named as such
    - Unrecognised frames that are all `FF` (every field not available) are hidden, unless already selected
-   - Home Assistant cannot grey out individual options, hence the separate section
 
 When setup cannot read the Senquip, it says why: the Senquip is already set up, no message arrived on the topic within 60 seconds, the MQTT integration is not set up, the message is not Senquip data, or the message has no device ID. `Configure` waits for this Senquip's own message, and says so when the topic only carries another Senquip's.
 
@@ -141,6 +143,7 @@ Use `Configure` on the integration entry to rediscover the device, name or renam
 - A new name for a CAN port renames its device. Entity IDs do not change, so history and dashboards are kept; the names shown for the entities follow the device. A device that you renamed in Home Assistant keeps that name. A port without a name has the Senquip's name, and `Configure` leaves its field empty: saving the form renames nothing you did not type
 - A CAN port that is already set up stays enabled with its name, protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports and shows a `Keep CAN n enabled` switch for each
 - To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and its signals are switched off; their entities become unavailable and can be deleted from the entity settings. The protocol and profiles are remembered, and the port is picked up again if it reports in a later `Configure`
+- `Select Signals` opens with the signals you have ticked, and nothing else on a port that was already set up. A CAN port that is switched on in that `Configure`, or given another protocol, opens like at setup, with its recommended signals ticked
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
 - A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can be selected from recorded frames, or in a later `Configure` with the ECU on
 
@@ -148,10 +151,10 @@ Use `Configure` on the integration entry to rediscover the device, name or renam
 
 The integration keeps the latest frame of each CAN ID it receives on CAN 1 and CAN 2, whether or not the port is set up. `Configure` decodes these recorded frames together with the live sample, so CAN signals can be chosen outside engine running hours:
 
-- Signals that are not in the live sample but are in a recorded frame are listed with the value from that frame and when it was last seen, for example `CAN2: Engine Speed (1486.0 rpm, last seen 3 days ago)`. Where the live sample has the same signal, the live value is shown
+- Signals that are not in the live sample but are in a recorded frame are listed with the value from that frame and when it was last seen, for example `Engine Speed (1486.0 rpm, last seen 3 days ago)`. Where the live sample has the same signal, the live value is shown
 - Frames are recorded raw, so changing a port's protocol or profiles in `Configure Ports` decodes them again with the new settings
 - A port that is not set up but has recorded frames is offered in `Configure Ports` with an `Enable CAN n` switch. It is off by default: recorded frames never switch a port on by themselves
-- Signals found in recorded frames are not ticked unless you had selected them, so saving `Configure` without changes keeps the same signals and ports
+- On a port that is already set up, signals found in recorded frames are not ticked unless you had selected them, so saving `Configure` without changes keeps the same signals and ports. A port that you switch on with `Enable CAN n` opens with the recommended signals of its recorded frames ticked
 - A frame that only reports *not available* (all `FF`) never replaces one with data, so an idle ECU does not overwrite useful samples
 - Frames are timed by the payload's `ts` when it is plausible, so a retained or delayed MQTT message does not make old frames look recent
 - Up to 256 CAN IDs are kept per port; a frame not seen for 90 days is dropped. `Forget recorded CAN frames` in `Configure Ports` clears them (for example after replacing an ECU) when you save; a port known only from recorded frames then stays off

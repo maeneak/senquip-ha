@@ -17,7 +17,7 @@ from custom_components.senquip.const import (
     CONF_SELECTED_SIGNALS,
     DOMAIN,
 )
-from support import DEVICE, ENGINE_OFF, ENGINE_ON, NAME, TOPIC, add_entry, errors, set_up, state_of
+from support import DEVICE, ENGINE_OFF, ENGINE_ON, NAME, TOPIC, add_entry, errors, set_up, signal_input, state_of, ticked
 
 USER_INPUT = {"device_name": NAME, "mqtt_topic": TOPIC}
 
@@ -59,7 +59,7 @@ async def test_adding_a_senquip(hass: HomeAssistant, mqtt, caplog) -> None:
     assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "select_signals")
 
     chosen = ["internal.main.vin", "can.can2.j1939.spn190"]
-    result = await _follow(hass.config_entries.flow, result, {"selected_signals": chosen})
+    result = await _follow(hass.config_entries.flow, result, signal_input(result, chosen))
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -162,7 +162,7 @@ async def test_configure_changes_the_signals_and_reloads(hass: HomeAssistant, mq
     result = await _follow(options, result, result["data_schema"]({}))
     assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "select_signals")
     chosen = ["internal.main.vin", "can.can2.j1939.spn190", "can.can2.j1939.spn110"]
-    result = await _follow(options, result, {"selected_signals": chosen})
+    result = await _follow(options, result, signal_input(result, chosen))
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -193,7 +193,7 @@ async def test_configure_with_the_engines_off_offers_signals_from_recorded_frame
     result = await _follow(hass.config_entries.options, result, ports)
     assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "select_signals")
     # Everything selected before is still ticked, though no CAN frame was in the sample
-    assert set(result["data_schema"]({})["selected_signals"]) == set(entry.data[CONF_SELECTED_SIGNALS])
+    assert set(ticked(result)) == set(entry.data[CONF_SELECTED_SIGNALS])
 
 
 async def test_configure_works_on_an_entry_that_is_not_loaded(hass: HomeAssistant, mqtt) -> None:
@@ -204,7 +204,7 @@ async def test_configure_works_on_an_entry_that_is_not_loaded(hass: HomeAssistan
     assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "configure_ports")
     options = hass.config_entries.options
     result = await _follow(options, result, result["data_schema"]({}))
-    result = await _follow(options, result, {"selected_signals": ["internal.main.vin"]})
+    result = await _follow(options, result, signal_input(result, ["internal.main.vin"]))
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY

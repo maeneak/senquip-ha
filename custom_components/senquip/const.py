@@ -328,6 +328,27 @@ _INTERNAL_SENSORS: dict[str, SensorMeta] = {
     ),
 }
 
+# Values every Senquip sends that few want as an entity: the raw
+# accelerometer and what is worked out from it, the light sensor, the motion
+# count, and the device's own supply and network details. The signal list of
+# the flows offers them without a tick; every other value of the payload,
+# and one the integration has no description for, is ticked at setup
+INTERNAL_NOT_RECOMMENDED: frozenset[str] = frozenset(
+    {
+        "vsys",
+        "accel_x",
+        "accel_y",
+        "accel_z",
+        "roll",
+        "pitch",
+        "angle",
+        "light",
+        "motion",
+        "state",
+        "wifi_ip",
+    }
+)
+
 # By the key of the value in the payload. Each has the translation key
 # "internal_<key>"
 KNOWN_INTERNAL_SENSORS: dict[str, SensorMeta] = {

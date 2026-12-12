@@ -16,7 +16,7 @@ from typing import Any
 # homeassistant.components.sensor
 # ---------------------------------------------------------------------------
 
-class SensorDeviceClass(str, enum.Enum):
+class SensorDeviceClass(enum.StrEnum):
     ENUM = "enum"
     VOLTAGE = "voltage"
     TEMPERATURE = "temperature"
@@ -30,7 +30,7 @@ class SensorDeviceClass(str, enum.Enum):
     VOLUME_FLOW_RATE = "volume_flow_rate"
 
 
-class SensorStateClass(str, enum.Enum):
+class SensorStateClass(enum.StrEnum):
     MEASUREMENT = "measurement"
     TOTAL_INCREASING = "total_increasing"
     TOTAL = "total"
@@ -57,7 +57,7 @@ class SensorEntity:
 # homeassistant.components.binary_sensor
 # ---------------------------------------------------------------------------
 
-class BinarySensorDeviceClass(str, enum.Enum):
+class BinarySensorDeviceClass(enum.StrEnum):
     CONNECTIVITY = "connectivity"
     RUNNING = "running"
     BATTERY = "battery"
@@ -87,47 +87,47 @@ PERCENTAGE = "%"
 SIGNAL_STRENGTH_DECIBELS_MILLIWATT = "dBm"
 
 
-class EntityCategory(str, enum.Enum):
+class EntityCategory(enum.StrEnum):
     CONFIG = "config"
     DIAGNOSTIC = "diagnostic"
 
 
-class UnitOfElectricPotential(str, enum.Enum):
+class UnitOfElectricPotential(enum.StrEnum):
     VOLT = "V"
     MILLIVOLT = "mV"
 
 
-class UnitOfSpeed(str, enum.Enum):
+class UnitOfSpeed(enum.StrEnum):
     KILOMETERS_PER_HOUR = "km/h"
     MILES_PER_HOUR = "mph"
     METERS_PER_SECOND = "m/s"
 
 
-class UnitOfTemperature(str, enum.Enum):
+class UnitOfTemperature(enum.StrEnum):
     CELSIUS = "°C"
     FAHRENHEIT = "°F"
     KELVIN = "K"
 
 
-class UnitOfTime(str, enum.Enum):
+class UnitOfTime(enum.StrEnum):
     HOURS = "h"
     MINUTES = "min"
     SECONDS = "s"
     MILLISECONDS = "ms"
 
 
-class UnitOfPressure(str, enum.Enum):
+class UnitOfPressure(enum.StrEnum):
     KPA = "kPa"
     BAR = "bar"
     PSI = "psi"
 
 
-class UnitOfVolume(str, enum.Enum):
+class UnitOfVolume(enum.StrEnum):
     LITERS = "L"
     GALLONS = "gal"
 
 
-class UnitOfVolumeFlowRate(str, enum.Enum):
+class UnitOfVolumeFlowRate(enum.StrEnum):
     LITERS_PER_HOUR = "L/h"
     GALLONS_PER_HOUR = "gal/h"
 
@@ -506,7 +506,7 @@ class SelectOptionDict(dict):
         super().__init__(value=value, label=label)
 
 
-class SelectSelectorMode(str, enum.Enum):
+class SelectSelectorMode(enum.StrEnum):
     LIST = "list"
     DROPDOWN = "dropdown"
 

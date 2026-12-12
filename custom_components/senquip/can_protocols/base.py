@@ -6,6 +6,15 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple, Protocol
 
 
+# The kinds a protocol sorts its signals into. The signal list of the flows
+# shows each kind of a port as a list of its own
+SIGNAL_KIND_MEASUREMENT = "measurements"  # a number with a unit
+SIGNAL_KIND_STATE = "states"  # one of a list of states, or a number without a unit
+SIGNAL_KIND_FAULT = "faults"  # a field of a fault report
+SIGNAL_KIND_FRAME = "frames"  # a frame as it came, from a protocol that decodes none
+SIGNAL_KIND_UNRECOGNISED = "unrecognised"  # a frame the decoder cannot read
+
+
 @dataclass(frozen=True)
 class ProtocolDiscoveredSignal:
     """Discovered signal metadata returned by a CAN protocol."""
@@ -57,7 +66,14 @@ class CANProtocol(Protocol):
     def discover_signals(
         self, frames: list[dict[str, Any]], port_id: str, decoder: Any
     ) -> list[ProtocolDiscoveredSignal]:
-        """Return discoverable signals from sample CAN frames."""
+        """Return discoverable signals from sample CAN frames.
+
+        ``default_selected`` says whether a signal is one of the recommended
+        set: ticked when a port is set up.
+        """
+
+    def signal_kind(self, signal_key: str, decoder: Any) -> str:
+        """Return which kind of signal a key of this protocol is (SIGNAL_KIND_*)."""
 
     def decode_runtime(
         self,
