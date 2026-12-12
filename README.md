@@ -52,6 +52,10 @@ The integration subscribes to MQTT telemetry, supports protocol-based CAN decodi
 - A batched message uses its newest payload, and a payload from another Senquip on the same topic is ignored with one warning in the log (0.12.0)
 - The diagnostics download hides the device ID, MQTT topic, addresses, position and the CAN messages that carry an identity or a position (0.12.1). See [Diagnostics](#diagnostics)
 - `Transmission Oil Pressure` reads four times higher, which is correct (0.12.1). It was decoded on the engine oil pressure scale, so a gearbox at about 18 bar showed 4.6 bar. History recorded before the update keeps the old figures. `Particulate Trap Inlet Pressure` had the wrong scale too, and `Exhaust Gas Temperature` was read one byte early
+- A Senquip value that is text gets a working sensor (0.12.1). Apart from the IP address and the device state, every value was set up as a number, so the sensor of a text value, such as a custom parameter set by a script, stayed unavailable and Home Assistant logged an error on every message. It now shows the text. A value that has been a number since Home Assistant started stays a number sensor and shows `Unknown` while it is text; so does a sensor with a unit, such as a voltage. Text longer than 255 characters, the most a state can hold, is cut to fit
+- Setup reads the newest payload of a batched message, as the sensors do (0.12.1). It read the oldest, which may name no device or date from before the engines were started
+- A Senquip whose clock is set back by less than a day is followed after three messages (0.12.1). Before, no publish interval was measured until the clock caught up. If Home Assistant was restarted in that time, a Senquip that publishes less often than every 30 seconds was shown offline between messages
+- A CAN frame list that holds something other than frames no longer stops the message from being read (0.12.1). The well-formed frames and the other values are used
 - Profile overlays for CAN protocols via `custom_components/senquip/can_profiles/`
 - Options flow to rediscover and reconfigure protocols/signals without removing the integration (see [Changing signals later](#changing-signals-later))
 - CAN frame history (0.10.0): the integration records the CAN frames it receives, so `Configure` can offer CAN signals while the engines are off (see [Recorded CAN frames](#recorded-can-frames))
@@ -244,7 +248,7 @@ Diagnostics payload includes:
 
 From 0.12.1 the download can be posted in a public issue. These are replaced with `**REDACTED**`:
 
-- The device ID, wherever it is written, and the MQTT topic
+- The device ID, wherever it is written, and the MQTT topic. A Senquip set up before 0.12.0 without a device ID is called `unknown`; that word is left in the text
 - IP and MAC addresses, wherever they are written, and every value whose key names an address, a network, a modem or a SIM (`wifi_ip`, `eth_mac`, `wifi_ssid`, `gsm_imei`, `gsm_ccid` and similar). A version number of four parts looks like an IP address and is replaced too
 - Position: every value whose key names it (`gps_lat`, `gps_speed`, `latitude`, `location` and similar)
 - The content of CAN messages that identify an engine, an ECU or a vessel, or give a position. J1939: address claimed, commanded address, ECU identification, driver's identification, component identification, the VIN and vehicle position. NMEA 2000: product and configuration information, the engine's static parameters (they hold its VIN), position, navigation, routes and waypoints, man overboard, station reports (tide, weather, buoy), AIS and DSC. A signal that a profile decodes from one of these messages is hidden with it. A message that a profile reads a VIN, a serial number or a position from is hidden as well

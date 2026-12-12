@@ -412,6 +412,31 @@ def test_a_short_device_id_is_not_searched_for_in_text():
     assert result["current_values"]["internal.main.vin"] == 12.1
 
 
+def test_a_device_id_stored_with_spaces_around_it_is_found():
+    result = _download(
+        {CONF_DEVICE_ID: f" {DEVICE} "}, {"event.main.last": f"sensor.{DEVICE.lower()}_vin gone"}
+    )
+    assert result["current_values"] == {"event.main.last": f"sensor.{REDACTED}_vin gone"}
+
+
+def test_a_word_that_holds_the_placeholder_is_a_device_id():
+    result = _download({CONF_DEVICE_ID: "unknown7"}, {"event.main.last": "UNKNOWN7 started"})
+    assert result["current_values"] == {"event.main.last": f"{REDACTED} started"}
+
+
+@pytest.mark.parametrize("device_id", ["unknown", "Unknown", " unknown "])
+def test_the_placeholder_device_id_is_not_searched_for_in_text(device_id):
+    """A Senquip that sent no device ID was set up as "unknown" before 0.12.0."""
+    data = {
+        "event.main.last": "Unknown command",
+        "can.can1.j1939.dm1.protect_lamp": "Unknown",
+        "unknown_frames": 3,
+    }
+    result = _download({CONF_DEVICE_ID: device_id}, data)
+    assert result["config"]["device_id"] == REDACTED
+    assert result["current_values"] == data
+
+
 @pytest.mark.parametrize("protocol_id, pgn", HIDDEN_MESSAGES)
 def test_identity_and_position_messages_lose_their_content(protocol_id, pgn):
     """Hidden in the frame list and as a raw signal, next to a message that is shown."""

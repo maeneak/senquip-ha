@@ -44,9 +44,14 @@ PUBLISH_INTERVAL_SAMPLES = 5
 # publish interval, so the timeout is kept below DEVICE_TIMEOUT_UNSETTLED_MAX
 DEVICE_TIMEOUT_SETTLED_SAMPLES = 3
 DEVICE_TIMEOUT_UNSETTLED_MAX = 300
-# A payload time this far behind the previous one means the Senquip's clock
-# was set back, not that an old message was delivered again
+# A payload time behind the previous one is an old message delivered again.
+# One this far behind, or PAYLOAD_CLOCK_BEHIND of them in a row, means the
+# Senquip's clock was set back
 PAYLOAD_CLOCK_RESET = 86400
+PAYLOAD_CLOCK_BEHIND = 3
+
+# Home Assistant refuses a state longer than this
+MAX_STATE_LENGTH = 255
 
 # A running total that reads below the held one is taken as the real count
 # once it has risen this many times without reaching it

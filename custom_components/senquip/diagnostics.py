@@ -197,10 +197,17 @@ async def async_get_config_entry_diagnostics(
 
 
 def _device_id_pattern(device_id: Any) -> re.Pattern[str] | None:
-    """Match the device ID wherever it is written, such as inside a name."""
-    if not isinstance(device_id, str) or len(device_id.strip()) < 4:
+    """Match the device ID wherever it is written, such as inside a name.
+
+    A Senquip that sent no device ID was set up as "unknown" before 0.12.0.
+    That names no device, and the report uses the word itself.
+    """
+    if not isinstance(device_id, str):
         return None
-    return re.compile(re.escape(device_id.strip()), re.IGNORECASE)
+    written = device_id.strip()
+    if len(written) < 4 or written.lower() == "unknown":
+        return None
+    return re.compile(re.escape(written), re.IGNORECASE)
 
 
 def _is_hidden_pgn(pgn: Any) -> bool:

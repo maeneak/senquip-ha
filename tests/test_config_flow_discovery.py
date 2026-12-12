@@ -200,10 +200,45 @@ def test_setup_accepts_a_numeric_device_id():
     assert flow._device_id == "12345"
 
 
-def test_setup_takes_the_first_item_of_a_batch():
+def test_setup_takes_the_newest_item_of_a_batch():
+    """The item the sensors are fed from, not the oldest: its ports may be silent."""
     flow = _setup_flow()
-    _discover(flow, json.dumps([{"deviceid": "DEV1"}, {"deviceid": "DEV2"}]))
+    batch = [
+        {"deviceid": "DEV1", "ts": 1005.0, "vin": 2},
+        {"deviceid": "DEV1", "ts": 1010.0, "vin": 3, "can1": [{"id": 0x0CF00400, "data": "AA"}]},
+        {"deviceid": "DEV1", "ts": 1000.0, "vin": 1},
+    ]
+    _discover(flow, json.dumps(batch))
+    assert flow._device_payload["vin"] == 3
+    assert flow._port_configs["can1"].active is True
+
+
+def test_setup_takes_the_last_item_of_a_batch_without_times():
+    flow = _setup_flow()
+    _discover(flow, json.dumps([{"deviceid": "DEV1", "vin": 1}, {"deviceid": "DEV1", "vin": 2}]))
+    assert flow._device_payload["vin"] == 2
+
+
+def test_setup_passes_over_batch_items_that_name_no_device():
+    """Among them the first item, the newest item and items that are no payload."""
+    flow = _setup_flow()
+    batch = [
+        {"ts": 1000.0, "vin": 1},
+        5,
+        {"deviceid": "DEV1", "ts": 1005.0, "vin": 2},
+        None,
+        {"deviceid": " ", "ts": 9999.0, "vin": 9},
+        {"deviceid": True, "ts": 9999.0, "vin": 9},
+    ]
+    _discover(flow, json.dumps(batch))
     assert flow._device_id == "DEV1"
+    assert flow._device_payload["vin"] == 2
+
+
+def test_setup_refuses_a_batch_in_which_no_item_names_a_device():
+    flow = _setup_flow()
+    assert _reason(flow, json.dumps([{"vin": 1}, 5, {"deviceid": None}])) == "no_device_id"
+    assert flow._device_id == ""
 
 
 def test_options_take_their_own_item_of_a_batch():

@@ -180,6 +180,63 @@ def test_a_clock_set_back_is_followed(timeouts):
     assert timeouts[-1] == 180.0
 
 
+def test_a_clock_set_back_by_less_than_a_day_is_followed(timeouts):
+    """Two hours back: the third payload in a row behind the reference moves it."""
+    coordinator = _coordinator()
+    for ts in (10_000.0, 10_060.0, 2_860.0, 2_920.0, 2_980.0, 3_040.0, 3_100.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert list(coordinator._publish_intervals) == [60.0, 60.0, 60.0]
+    assert timeouts[-1] == 180.0
+
+
+def test_a_clock_that_started_fast_does_not_stop_the_interval_being_learned(timeouts):
+    """First payload with the clock two hours fast, then the right time every five minutes.
+
+    No interval was learned until the clock caught up, so the Senquip was
+    shown offline 30 seconds after every payload for two hours.
+    """
+    coordinator = _coordinator()
+    for ts in (17_200.0, 10_300.0, 10_600.0, 10_900.0, 11_200.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert list(coordinator._publish_intervals) == [300.0]
+    assert timeouts[-1] == DEVICE_TIMEOUT_UNSETTLED_MAX
+
+    for ts in (11_500.0, 11_800.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert timeouts[-1] == 900.0
+
+
+def test_two_old_messages_in_a_row_do_not_move_the_reference(timeouts):
+    coordinator = _coordinator()
+    for ts in (5000.0, 5005.0, 1400.0, 1405.0, 5010.0, 5015.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert list(coordinator._publish_intervals) == [5.0, 5.0, 5.0]
+
+
+def test_old_messages_are_counted_in_a_row_only(timeouts):
+    """Three stale copies with live payloads between them are still stale copies."""
+    coordinator = _coordinator()
+    for ts in (5000.0, 1400.0, 5005.0, 1405.0, 5010.0, 1410.0, 5015.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert list(coordinator._publish_intervals) == [5.0, 5.0, 5.0]
+
+
+def test_copies_of_the_newest_message_are_not_behind_it(timeouts):
+    """Two copies and one stale message are not three payloads behind."""
+    coordinator = _coordinator()
+    for ts in (5000.0, 5005.0, 5005.0, 5005.0, 1400.0, 5010.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert list(coordinator._publish_intervals) == [5.0, 5.0]
+
+
+def test_a_followed_clock_starts_a_new_count(timeouts):
+    """After the clock was followed back, one stale message does not move it again."""
+    coordinator = _coordinator()
+    for ts in (10_000.0, 2_860.0, 2_920.0, 2_980.0, 3_040.0, 100.0, 3_100.0):
+        _send(coordinator, ts=ts, vin=24.0)
+    assert list(coordinator._publish_intervals) == [60.0, 60.0]
+
+
 def test_a_payload_time_too_large_for_a_float_is_ignored(timeouts, clock):
     coordinator = _coordinator()
     coordinator._handle_message(
