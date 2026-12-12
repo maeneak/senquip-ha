@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..const import SensorMeta
-from .base import ProtocolDiscoveredSignal
+from .base import PortDecode, ProtocolDiscoveredSignal
 
 
 def _extract_pgn(can_id: int) -> tuple[int, int, int]:
@@ -71,11 +71,10 @@ class RawCANProtocol:
         port_id: str,
         selected_signals: set[str],
         decoder: Any,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
-        """Emit selected raw frame payloads and basic diagnostics."""
+    ) -> PortDecode:
+        """Emit selected raw frame payloads."""
         del decoder
         values: dict[str, Any] = {}
-        diagnostics: list[dict[str, Any]] = []
         has_valid_data = False
 
         for frame in frames:
@@ -84,13 +83,28 @@ class RawCANProtocol:
             if can_id is None or hex_data is None:
                 continue
 
-            priority, pgn, source = _extract_pgn(can_id)
+            _, pgn, _ = _extract_pgn(can_id)
             signal_key = f"can.{port_id}.{self.protocol_id}.raw.{pgn}"
             if signal_key in selected_signals:
                 values[signal_key] = hex_data
             has_valid_data = True
 
-            diagnostics.append(
+        return PortDecode(values, [], has_valid_data)
+
+    def describe_frames(
+        self, frames: list[dict[str, Any]], port_id: str, decoder: Any
+    ) -> list[dict[str, Any]]:
+        """Describe each frame of a payload for a diagnostics download."""
+        del port_id, decoder
+        described: list[dict[str, Any]] = []
+        for frame in frames:
+            can_id = frame.get("id")
+            hex_data = frame.get("data")
+            if can_id is None or hex_data is None:
+                continue
+
+            priority, pgn, source = _extract_pgn(can_id)
+            described.append(
                 {
                     "protocol": self.protocol_id,
                     "can_id": can_id,
@@ -104,8 +118,7 @@ class RawCANProtocol:
                     "mode": "raw",
                 }
             )
-
-        return values, diagnostics, has_valid_data
+        return described
 
     def describe_undecoded(
         self, frames: list[dict[str, Any]], last_seen: dict[int, Any], decoder: Any

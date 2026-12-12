@@ -160,7 +160,7 @@ async def async_get_config_entry_diagnostics(
     if coordinator is None:
         return _redact({"loaded": False, "config": config}, device_id)
 
-    can_diag = coordinator.diagnostics
+    can_diag = coordinator.describe_last_frames()
     can_summary: dict[str, Any] = {}
 
     for port, port_data in can_diag.items():

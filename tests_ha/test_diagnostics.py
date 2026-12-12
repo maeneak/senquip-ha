@@ -23,7 +23,14 @@ async def test_download_of_a_loaded_entry(hass: HomeAssistant, mqtt) -> None:
     assert download["config"]["device_id"] == diagnostics.REDACTED
     assert DEVICE not in text
     assert download["current_values"]["can.can2.j1939.spn190"] == 1845.0
-    assert download["can_bus"]["can2"]["total_frames"] == 1
+    # The frames of the latest payload, described when the download is made
+    port = download["can_bus"]["can2"]
+    assert (port["protocol"], port["total_frames"], port["known_frames"]) == ("j1939", 1, 1)
+    [frame] = port["frames"]
+    assert frame["pgn_acronym"] == "EEC1"
+    assert frame["spns"]["190"] == {"value": 1845.0, "name": "Engine Speed", "unit": "rpm"}
+    # A second download is the same: describing the frames changes nothing
+    assert await diagnostics.async_get_config_entry_diagnostics(hass, entry) == download
 
 
 async def test_download_of_an_entry_that_could_not_be_set_up(hass: HomeAssistant, mqtt) -> None:

@@ -106,7 +106,8 @@ def test_the_rest_of_the_payload_is_used_on_a_raw_port(frame):
     coordinator = _coordinator("nmea2000", ["can.can1.nmea2000.raw.61444", VIN])
     _send(coordinator, vin=24.0, can1=[frame, EEC1_1845_RPM, frame])
     assert coordinator.data == {"can.can1.nmea2000.raw.61444": "5FFFC8A83927F4FF", VIN: 24.0}
-    assert [item["can_id"] for item in coordinator.diagnostics["can1"]["frames"]] == [EEC1_ID]
+    described = coordinator.describe_last_frames()
+    assert [item["can_id"] for item in described["can1"]["frames"]] == [EEC1_ID]
 
 
 @pytest.mark.parametrize("protocol_id", ["j1939", "nmea2000"])
@@ -116,7 +117,7 @@ def test_a_port_with_nothing_but_malformed_items_has_no_data(protocol_id):
     assert coordinator.data == {VIN: 24.0}
     assert coordinator.is_device_online() is True
     assert coordinator.is_can_port_available("can1") is False
-    assert "can1" not in coordinator.diagnostics
+    assert "can1" not in coordinator.describe_last_frames()
 
 
 # ── Setup and Configure ──────────────────────────────────────────────────
