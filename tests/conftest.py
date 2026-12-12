@@ -63,12 +63,12 @@ _ha_binary_sensor.BinarySensorEntity = ha_stubs.BinarySensorEntity
 # homeassistant.config_entries
 _ha_config_entries = ModuleType("homeassistant.config_entries")
 _ha_config_entries.ConfigEntry = ha_stubs.ConfigEntry
+_ha_config_entries.ConfigFlowResult = ha_stubs.ConfigFlowResult
 _ha_config_entries.ConfigFlow = ha_stubs.ConfigFlow
 _ha_config_entries.OptionsFlow = ha_stubs.OptionsFlow
 
 # homeassistant.data_entry_flow
 _ha_flow = ModuleType("homeassistant.data_entry_flow")
-_ha_flow.FlowResult = ha_stubs.FlowResult
 _ha_flow.section = ha_stubs.section
 
 # homeassistant.helpers
@@ -96,7 +96,7 @@ _ha_helpers_entity_registry = ModuleType("homeassistant.helpers.entity_registry"
 _ha_helpers_entity_registry.async_get = ha_stubs.entity_registry_async_get
 
 _ha_helpers_platform = ModuleType("homeassistant.helpers.entity_platform")
-_ha_helpers_platform.AddEntitiesCallback = ha_stubs.AddEntitiesCallback
+_ha_helpers_platform.AddConfigEntryEntitiesCallback = ha_stubs.AddConfigEntryEntitiesCallback
 
 _ha_helpers_restore = ModuleType("homeassistant.helpers.restore_state")
 _ha_helpers_restore.ExtraStoredData = ha_stubs.ExtraStoredData

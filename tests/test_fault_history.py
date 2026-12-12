@@ -257,10 +257,9 @@ class TestCoordinatorDM1Reports:
 class TestFaultHistorySensor:
     def test_created_only_for_ports_with_dm1_selected(self):
         entry, coord = _coordinator(["can.can1.j1939.spn190", "can.can2.j1939.dm1.active_fault"])
-        hass = MagicMock()
-        hass.data = {"senquip": {entry.entry_id: coord}}
+        entry.runtime_data = coord
         added = []
-        asyncio.run(async_setup_entry(hass, entry, added.extend))
+        asyncio.run(async_setup_entry(MagicMock(), entry, added.extend))
         history = [e for e in added if isinstance(e, SenquipDM1FaultHistorySensor)]
         assert len(history) == 1
         assert history[0]._attr_unique_id == "test_dev_can.can2.j1939.dm1.fault_history"

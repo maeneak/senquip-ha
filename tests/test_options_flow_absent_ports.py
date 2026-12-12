@@ -24,6 +24,7 @@ from custom_components.senquip.const import (
     deserialize_port_configs,
     serialize_port_configs,
 )
+from tests.ha_stubs import start_options_flow
 
 MAN = "man_d2862.json"
 # SPN 800005 (MAN gearbox status) is only defined by the MAN profile
@@ -79,9 +80,7 @@ def _flow(selected: list[str] = SELECTED) -> SenquipOptionsFlow:
             "port_configs": serialize_port_configs(_port_configs()),
         },
     )
-    flow = SenquipOptionsFlow(entry)
-    flow.hass = _Hass()
-    return flow
+    return start_options_flow(SenquipOptionsFlow, entry, _Hass())
 
 
 def _discover(flow: SenquipOptionsFlow, payload: dict) -> None:

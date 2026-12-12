@@ -38,7 +38,6 @@ from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
-    DOMAIN,
     PortConfig,
     build_default_port_configs,
     deserialize_port_configs,
@@ -269,8 +268,8 @@ class TestCoordinator:
         coordinator = _coordinator()
         coordinator._handle_message(_message(PAYLOAD_CAN2_ON))
         entry = ConfigEntry(data={CONF_DEVICE_ID: "DEMOSTBD1"})
+        entry.runtime_data = coordinator
         hass = SimpleNamespace(
-            data={DOMAIN: {entry.entry_id: coordinator}},
             config_entries=SimpleNamespace(async_unload_platforms=AsyncMock(return_value=True)),
         )
         assert asyncio.run(async_unload_entry(hass, entry)) is True
@@ -305,7 +304,7 @@ def _with_history(flow, catalogue: CANFrameCatalogue):
     coordinator = SimpleNamespace(
         can_catalogue=catalogue, async_clear_can_catalogue=AsyncMock()
     )
-    flow.hass.data = {DOMAIN: {flow._config_entry.entry_id: coordinator}}
+    flow.config_entry.runtime_data = coordinator
     return coordinator
 
 
@@ -392,9 +391,9 @@ class TestOptionsFlowWithHistory:
 class TestPortKnownOnlyFromHistory:
     def _inactive_can2_flow(self):
         flow = _flow(selected=CAN1_AND_INTERNAL)
-        configs = deserialize_port_configs(flow._config_entry.data["port_configs"])
+        configs = deserialize_port_configs(flow.config_entry.data["port_configs"])
         configs["can2"] = PortConfig(family="can", active=False, protocol="j1939", profiles=(MAN,))
-        flow._config_entry.data["port_configs"] = serialize_port_configs(configs)
+        flow.config_entry.data["port_configs"] = serialize_port_configs(configs)
         flow._port_configs = configs
         _with_history(flow, _catalogue({"can2": [EEC1, ET1]}, THREE_DAYS_AGO))
         return flow
@@ -411,7 +410,7 @@ class TestPortKnownOnlyFromHistory:
         _, labels = _schema_defaults_and_options(signals)
         assert not any(key.startswith("can.can2.") for key in labels)
         saved = _save_defaults(flow, signals)
-        assert saved["port_configs"] == flow._config_entry.data["port_configs"]
+        assert saved["port_configs"] == flow.config_entry.data["port_configs"]
         assert sorted(saved["selected_signals"]) == sorted(CAN1_AND_INTERNAL)
 
     def test_enabling_lists_its_recorded_signals(self):

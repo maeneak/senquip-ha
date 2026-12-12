@@ -81,6 +81,10 @@ _LOGGER = logging.getLogger(__name__)
 # of Home Assistant, so may not be on disk yet
 DATA_UNIQUE_IDS_MOVED = f"{DOMAIN}_unique_ids_moved"
 
+# A loaded entry carries its coordinator as `runtime_data`. Home Assistant
+# removes it when the entry is unloaded
+type SenquipConfigEntry = ConfigEntry[SenquipDataCoordinator]
+
 
 class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinate MQTT data for a single Senquip device."""
@@ -698,9 +702,9 @@ async def _async_replace_stored_plan(
             await store.async_remove()
         else:
             await store.async_save(planned)
-        # Newer cores raise when a write fails; older ones only log it and
-        # leave any older file in place. So read the result back, through a
-        # new Store, which reads the file
+        # Home Assistant logs a write that fails and does not raise, and
+        # an older file then stays in place. So read the result back,
+        # through a new Store, which reads the file
         on_disk = await _unique_id_moves_store(hass, device_id, minor_version).async_load()
     except Exception:  # noqa: BLE001 - any failure gets the same answer
         _LOGGER.exception("Could not write .storage/%s", store.key)
@@ -830,7 +834,7 @@ async def _async_finish_unique_id_moves(hass: HomeAssistant, entry: ConfigEntry)
             _LOGGER.exception("Could not delete .storage/%s", store.key)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> bool:
     """Set up Senquip Telemetry from a config entry."""
     # Checked before anything is built or loaded, so the retries cost nothing
     # and leave nothing behind. Loading without a subscription left every
@@ -865,12 +869,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # Once, and before the platforms: a port sub-device can only link to a
         # device the registry already has
         coordinator.base_device_registry_id = async_register_base_device(hass, entry)
-        hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+        entry.runtime_data = coordinator
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
         # Home Assistant does not unload an entry that failed to set up, so
-        # nothing else would stop this coordinator
-        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        # nothing else would stop this coordinator or take it off the entry
+        if getattr(entry, "runtime_data", None) is coordinator:
+            del entry.runtime_data
         await _async_stop_coordinator(coordinator)
         raise
     return True
@@ -887,14 +892,13 @@ async def _async_stop_coordinator(coordinator: SenquipDataCoordinator) -> None:
         _LOGGER.exception("Could not save CAN frame history")
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> bool:
     """Unload a Senquip config entry."""
     # Stop the coordinator only once the platforms are gone: an entry whose
     # unload failed stays loaded and still needs its data
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        coordinator: SenquipDataCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
-        await _async_stop_coordinator(coordinator)
+        await _async_stop_coordinator(entry.runtime_data)
 
     return unload_ok
 

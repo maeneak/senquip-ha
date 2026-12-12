@@ -110,12 +110,13 @@ def test_setup_is_tried_again_when_mqtt_is_not_available(monkeypatch):
     # CAN frame history, which would land after the history is deleted
     monkeypatch.setattr(integration, "SenquipDataCoordinator", must_not_be_built)
 
+    entry = _entry()
     with pytest.raises(ConfigEntryNotReady, match="MQTT client not available"):
-        asyncio.run(integration.async_setup_entry(hass, _entry()))
+        asyncio.run(integration.async_setup_entry(hass, entry))
 
     assert subscribed == []
     assert hass.forwarded == []
-    assert hass.data.get(DOMAIN, {}) == {}
+    assert not hasattr(entry, "runtime_data")
     assert Store.saved == stored
 
 
@@ -127,7 +128,7 @@ def test_failed_platform_setup_stops_the_coordinator(monkeypatch):
     built = []
 
     async def platform_fails(entry, platforms) -> None:
-        built.append(hass.data[DOMAIN][entry.entry_id])
+        built.append(entry.runtime_data)
         assert subscribed == [TOPIC]
         raise ImportError("cannot import name 'gone' from 'homeassistant'")
 
@@ -136,9 +137,11 @@ def test_failed_platform_setup_stops_the_coordinator(monkeypatch):
     with pytest.raises(ImportError):
         asyncio.run(integration.async_setup_entry(hass, entry))
 
-    # Home Assistant does not unload an entry that failed to set up
+    # Home Assistant does not unload an entry that failed to set up, so the
+    # stopped coordinator must not stay on the entry for `Configure` or a
+    # diagnostics download to find
     assert subscribed == []
-    assert hass.data[DOMAIN] == {}
+    assert not hasattr(entry, "runtime_data")
     # Nothing left pending to land after a reload or removal of the entry
     Store.saved.pop(CATALOGUE_KEY)
     built[0]._catalogue_store.flush()
@@ -154,7 +157,7 @@ def test_setup_subscribes_and_loads_the_platforms(monkeypatch):
 
     assert subscribed == [TOPIC]
     assert hass.forwarded == [(entry.entry_id, list(PLATFORMS))]
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     assert isinstance(coordinator, integration.SenquipDataCoordinator)
     # The Senquip itself is registered, for its port sub-devices to link to
     [registered] = DEVICE_REGISTRY.devices.values()
@@ -186,8 +189,8 @@ def test_unload_stops_the_coordinator_after_the_platforms(monkeypatch):
 
     assert asyncio.run(integration.async_unload_entry(hass, entry)) is True
     assert subscribed_during_unload == [[TOPIC]]
+    # Home Assistant takes `runtime_data` off the entry after this
     assert subscribed == []
-    assert entry.entry_id not in hass.data[DOMAIN]
 
 
 def test_failed_unload_leaves_the_coordinator_running(monkeypatch):
@@ -201,4 +204,4 @@ def test_failed_unload_leaves_the_coordinator_running(monkeypatch):
 
     assert asyncio.run(integration.async_unload_entry(hass, entry)) is False
     assert subscribed == [TOPIC]
-    assert entry.entry_id in hass.data[DOMAIN]
+    assert isinstance(entry.runtime_data, integration.SenquipDataCoordinator)

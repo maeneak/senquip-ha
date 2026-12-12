@@ -92,6 +92,8 @@ actions:
 
 ## Installation
 
+Needs Home Assistant 2026.11 or newer.
+
 ### HACS (recommended)
 
 1. Open HACS in Home Assistant.
@@ -224,6 +226,8 @@ Diagnostics payload includes:
 - Config values: device name, selected signals, port configs
 - Current values
 - Per-port CAN frame summaries including protocol and known/unknown frame counts
+
+A Senquip that could not be set up, for example while the MQTT integration is not running, gives a download with its configuration only, marked `"loaded": false`.
 
 The download can be posted in a public issue. These are replaced with `**REDACTED**`:
 

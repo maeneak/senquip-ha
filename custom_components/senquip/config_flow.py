@@ -8,20 +8,24 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.components import mqtt
+from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult, section
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
 )
+
+if TYPE_CHECKING:
+    from . import SenquipDataCoordinator
 
 from .can_catalogue import CANFrameCatalogue
 from .can_profiles.loader import CANProfile, discover_profiles
@@ -625,7 +629,7 @@ class _DiscoverySteps:
 
     async def async_step_discover(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         if self._discovery_task is None:
             self._discovery_task = self.hass.async_create_task(
                 self._async_discover(),
@@ -660,7 +664,7 @@ class _DiscoverySteps:
 
     async def async_step_discovery_failed(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         if user_input is not None:
             self._discovery_task = None
             return await self.async_step_discover()
@@ -683,7 +687,7 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
     ) -> "SenquipOptionsFlow":
-        return SenquipOptionsFlow(config_entry)
+        return SenquipOptionsFlow()
 
     def __init__(self) -> None:
         self._device_name = ""
@@ -697,7 +701,7 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             self._device_name = user_input["device_name"]
@@ -715,7 +719,7 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
 
     async def async_step_discovered(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Refuse a Senquip that is already set up, then go on to its ports.
 
         A step of its own, because a progress step may only end in "progress
@@ -727,7 +731,7 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
 
     async def async_step_configure_ports(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         active_can_ports = [
             port_id
             for port_id in CAN_PORTS
@@ -826,7 +830,7 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
 
     async def async_step_select_signals(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(
                 title=self._device_name,
@@ -900,13 +904,14 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
 
     _after_discovery = "configure_ports"
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self._config_entry = config_entry
+    def __init__(self) -> None:
         self._device_payload: dict[str, Any] | None = None
-        self._device_id = str(config_entry.data.get(CONF_DEVICE_ID, "unknown"))
+        # Read from the entry by _read_entry: Home Assistant only gives a
+        # flow its entry (`self.config_entry`) once it has been created
+        self._device_id = ""
+        self._port_configs: dict[str, PortConfig] = {}
         self._discovered_signals: dict[str, list[DiscoveredSignal]] = {}
         self._available_profiles: dict[str, CANProfile] = {}
-        self._port_configs = deserialize_port_configs(config_entry.data.get(CONF_PORT_CONFIGS))
         self._silent_ports: list[str] = []
         # Live sample, and CAN frames the coordinator recorded earlier
         self._live_payload: dict[str, Any] | None = None
@@ -919,12 +924,16 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         # Discovered signals absent from the live sample (recorded frames only)
         self._recorded_only: set[str] = set()
 
-    def _coordinator(self) -> Any:
+    def _read_entry(self) -> None:
+        """Take the device ID and the port settings from the entry."""
+        data = self.config_entry.data
+        self._device_id = str(data.get(CONF_DEVICE_ID, "unknown"))
+        self._port_configs = deserialize_port_configs(data.get(CONF_PORT_CONFIGS))
+
+    def _coordinator(self) -> SenquipDataCoordinator | None:
         """The entry's running coordinator, if it is loaded."""
-        data = getattr(self.hass, "data", None)
-        if not isinstance(data, dict):
-            return None
-        return data.get(DOMAIN, {}).get(self._config_entry.entry_id)
+        # An entry that is not loaded has no `runtime_data` at all
+        return getattr(self.config_entry, "runtime_data", None)
 
     def _load_cached_frames(self) -> None:
         """Snapshot the coordinator's recorded CAN frames for this flow."""
@@ -980,12 +989,13 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
+        self._read_entry()
         return await self.async_step_discover()
 
     async def async_step_configure_ports(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         active_can_ports = [
             port_id
             for port_id in CAN_PORTS
@@ -1117,8 +1127,8 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
 
     async def async_step_select_signals(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        previous_selected = normalize_selected_signals(self._config_entry.data)
+    ) -> ConfigFlowResult:
+        previous_selected = normalize_selected_signals(self.config_entry.data)
 
         if user_input is not None:
             if self._forget_history:
@@ -1129,12 +1139,12 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
                     except Exception:  # noqa: BLE001 - still save the options
                         _LOGGER.exception("Could not clear recorded CAN frames")
             new_data = {
-                **self._config_entry.data,
+                **self.config_entry.data,
                 CONF_SELECTED_SIGNALS: _selected_from_input(user_input),
                 CONF_PORT_CONFIGS: serialize_port_configs(self._port_configs),
             }
-            self.hass.config_entries.async_update_entry(self._config_entry, data=new_data)
-            await self.hass.config_entries.async_reload(self._config_entry.entry_id)
+            self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
+            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
             return self.async_create_entry(title="", data={})
 
         if not self._available_profiles and any(
@@ -1209,7 +1219,7 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         # Only this Senquip's own payload: ports and signals must not be
         # built from another device that publishes on the same topic
         device_payload = await _async_wait_for_payload(
-            self.hass, self._config_entry.data[CONF_MQTT_TOPIC], str(self._device_id)
+            self.hass, self.config_entry.data[CONF_MQTT_TOPIC], str(self._device_id)
         )
 
         self._live_payload = device_payload

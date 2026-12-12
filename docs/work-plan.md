@@ -6,7 +6,7 @@ This plan follows a full review of version 0.11.4 on 2026-12-11, checked against
 
 Made on 2026-12-11:
 
-- **Minimum Home Assistant version:** 2026.11, from phase 3 onward. Until then the integration keeps working on 2024.8.
+- **Minimum Home Assistant version:** 2026.11, from phase 3 onward (0.13.0). Versions up to 0.12.1 run on 2024.8.
 - **"Device Active" sensor:** becomes "Running" and is on while engine speed is above zero.
 - **Distribution:** stay a custom repository. No catalogue listing.
 - **Repository visibility:** stays public, with the private data removed from the files. Earlier commits are left as they are.
@@ -62,14 +62,14 @@ Investigated and not planned:
 - [x] **Repository description and topics,** then add the HACS validation action to the checks.
 - [x] **First tagged release.** The tag matches the manifest version and carries release notes. Move the change history out of the README into the releases. Versions before 0.12.1 were never tagged, so the notes of 0.12.1 carry theirs.
 
-## Phase 3: foundation
+## Phase 3: foundation (0.13.x)
 
-Internal changes that the phase 4 work builds on.
+Internal changes that the phase 4 work builds on. 0.13.0 is the release that needs Home Assistant 2026.11. A later item that changes what a user sees gets its own version; one that only moves code or adds tests does not.
 
-- [ ] **Raise the minimum version to 2026.11** and delete the compatibility code for older cores, including the device link shim in `device.py`.
-- [ ] **Runtime data on the config entry** (`entry.runtime_data`, typed entry) in place of `hass.data`.
+- [x] **Raise the minimum version to 2026.11** and delete the compatibility code for older cores, including the device link shim in `device.py`. The unit tests run on Python 3.14, which that version needs.
+- [x] **Runtime data on the config entry** (`entry.runtime_data`, typed entry) in place of `hass.data`. Found by the review: a diagnostics download of an entry that is not loaded failed. It now gives the configuration and says that the entry is not loaded.
 - [ ] **Module layout.** Coordinator in `coordinator.py`, shared entity base in `entity.py`.
-- [ ] **Flow types.** `ConfigFlowResult`, an options flow that does not take the entry in its constructor, and `PARALLEL_UPDATES` on both platforms.
+- [x] **Flow types.** `ConfigFlowResult`, an options flow that does not take the entry in its constructor, and `PARALLEL_UPDATES` on both platforms.
 - [ ] **Fault history sensor lifecycle.** It overrides the add and remove hooks, so it needs the opt-in that Home Assistant requires before 2027.11. Drop the restore path kept for logs saved by 0.6.0.
 - [ ] **Tests on a real core.** Move the config flow, setup and entity tests to `pytest-homeassistant`. Decoder tests stay plain unit tests. Run the checks against the minimum and the latest Home Assistant.
 - [ ] **Held totals across a restart.** Seed the held totals from the restored sensor state, so a restart while an engine is off does not lose them.

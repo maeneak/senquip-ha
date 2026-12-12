@@ -8,14 +8,13 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from . import SenquipDataCoordinator
+    from . import SenquipConfigEntry, SenquipDataCoordinator
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import StateType
@@ -26,7 +25,6 @@ from .const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
     CONF_SELECTED_SIGNALS,
-    DOMAIN,
     EVENT_DM1_FAULT,
     KNOWN_INTERNAL_SENSORS,
     MAX_STATE_LENGTH,
@@ -45,6 +43,9 @@ from .fault_history import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# The coordinator pushes every state, so there are no updates to limit
+PARALLEL_UPDATES = 0
 
 def _resolve_sensor_meta(sensor_key: str, coordinator: SenquipDataCoordinator) -> SensorMeta:
     """Determine HA sensor attributes from a canonical signal key."""
@@ -90,11 +91,11 @@ def _is_text(value: Any) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: SenquipConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Senquip sensor entities from a config entry."""
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     device_id: str = entry.data[CONF_DEVICE_ID]
     device_name: str = entry.data[CONF_DEVICE_NAME]
     selected: list[str] = entry.data[CONF_SELECTED_SIGNALS]
