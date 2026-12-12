@@ -252,11 +252,23 @@ logger:
 
 ## Development and Tests
 
-Run tests:
+There are two sets of tests.
+
+The unit tests in `tests/` run without Home Assistant, against stubs, on any system:
 
 ```bash
+pip install -r requirements_test.txt
 pytest tests/
 ```
+
+The tests in `tests_ha/` run setup, both flows and the entities in a real Home Assistant core. Home Assistant runs on Linux and macOS, so on Windows use WSL. Install the Home Assistant version to test with, then run them on their own:
+
+```bash
+pip install -r requirements_test_ha.txt homeassistant
+pytest tests_ha
+```
+
+Both sets, hassfest and the HACS validation run on every pull request. The real-core tests run there on Home Assistant 2026.11 and on the newest version.
 
 Dev tools are documented in:
 

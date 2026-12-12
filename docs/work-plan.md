@@ -71,7 +71,9 @@ Internal changes that the phase 4 work builds on. 0.13.0 is the release that nee
 - [x] **Module layout.** Coordinator in `coordinator.py`, shared entity base in `entity.py`. The coordinator class is moved as it is, with no change to its text.
 - [x] **Flow types.** `ConfigFlowResult`, an options flow that does not take the entry in its constructor, and `PARALLEL_UPDATES` on both platforms.
 - [ ] **Fault history sensor lifecycle.** It overrides the add and remove hooks, so it needs the opt-in that Home Assistant requires before 2027.11. Drop the restore path kept for logs saved by 0.6.0.
-- [ ] **Tests on a real core.** Move the config flow, setup and entity tests to `pytest-homeassistant`. Decoder tests stay plain unit tests. Run the checks against the minimum and the latest Home Assistant.
+- [x] **Tests on a real core.** `tests_ha/` runs setup, unload, reload, removal, migration, both flows, the entities and the diagnostics download in a real Home Assistant core, and the checks run it on the minimum and on the latest Home Assistant. Two things differ from what was planned:
+  - The `pytest-homeassistant-custom-component` plugin is not used. Its newest release, of October 2026, is built for Home Assistant 2026.10 and does not load on 2026.12. The tests use Home Assistant itself, with fixtures of their own; only the MQTT transport is replaced.
+  - The stub tests of the config flow, setup and entities were not moved. They stay beside the new ones: they run without Home Assistant, in two seconds, on Windows, and cover the logic in more detail. What Home Assistant accepts or refuses is now tested in `tests_ha/`.
 - [ ] **Held totals across a restart.** Seed the held totals from the restored sensor state, so a restart while an engine is off does not lose them.
 - [ ] **Diagnostics cost.** Stop building the per-frame diagnostics on every payload, and stop reading DM1 reports out of that structure.
 

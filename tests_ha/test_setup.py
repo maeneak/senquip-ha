@@ -1,0 +1,264 @@
+"""Setup, unload, reload and removal of a config entry in a real Home Assistant core."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.senquip.can_catalogue import can_catalogue_store_key
+from custom_components.senquip.const import CONF_SELECTED_SIGNALS, DOMAIN
+from custom_components.senquip.coordinator import SenquipDataCoordinator
+from custom_components.senquip.fault_history import fault_history_store_key
+from support import (
+    DEVICE,
+    ENGINE_ON,
+    ENGINE_ON_WITH_FAULT,
+    TOPIC,
+    add_entry,
+    entry_data,
+    errors,
+    set_up,
+    state_of,
+)
+
+ALL_UNIQUE_IDS = sorted(
+    [
+        f"{DEVICE}_internal.main.vin",
+        f"{DEVICE}_can.can1.j1939.spn190",
+        f"{DEVICE}_can.can1.j1939.dm1.active_fault",
+        f"{DEVICE}_can.can1.j1939.dm1.fault_history",
+        f"{DEVICE}_can.can2.j1939.spn190",
+        f"{DEVICE}_can.can2.j1939.dm1.active_fault",
+        f"{DEVICE}_can.can2.j1939.dm1.fault_history",
+        f"{DEVICE}_connectivity",
+        f"{DEVICE}_can1_connectivity",
+        f"{DEVICE}_can1_device_active",
+        f"{DEVICE}_can2_connectivity",
+        f"{DEVICE}_can2_device_active",
+    ]
+)
+
+
+def _unique_ids(hass: HomeAssistant, entry) -> list[str]:
+    registry = er.async_get(hass)
+    return sorted(e.unique_id for e in er.async_entries_for_config_entry(registry, entry.entry_id))
+
+
+def _entity_ids(hass: HomeAssistant, entry) -> dict[str, str]:
+    registry = er.async_get(hass)
+    return {
+        e.unique_id: e.entity_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+
+
+async def test_setup_loads_the_entry_and_adds_every_entity(hass: HomeAssistant, mqtt, caplog) -> None:
+    entry = add_entry(hass)
+
+    assert await set_up(hass, entry) is True
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert isinstance(entry.runtime_data, SenquipDataCoordinator)
+    assert mqtt.subscribed(TOPIC) == 1
+    assert _unique_ids(hass, entry) == ALL_UNIQUE_IDS
+    # Every one of them has a state: none was refused when it was added
+    assert all(hass.states.get(entity_id) for entity_id in _entity_ids(hass, entry).values())
+    assert errors(caplog) == []
+
+
+@pytest.mark.storage({fault_history_store_key(DEVICE, "can1"): {"format": 2, "entries": []}})
+async def test_both_fault_history_sensors_are_added_when_the_first_reads_its_log(
+    hass: HomeAssistant, mqtt, caplog
+) -> None:
+    """Reading the log makes the platform wait while it adds the first sensor.
+
+    An entity added after that wait was refused by Home Assistant 2026.9 on
+    when its device info named the Senquip by identifier (fixed in 0.11.4).
+    """
+    entry = add_entry(hass)
+
+    assert await set_up(hass, entry) is True
+
+    assert _unique_ids(hass, entry) == ALL_UNIQUE_IDS
+    assert state_of(hass, "can.can1.j1939.dm1.fault_history") is not None
+    assert state_of(hass, "can.can2.j1939.dm1.fault_history") is not None
+    assert errors(caplog) == []
+
+
+async def test_port_devices_are_linked_to_the_senquip(hass: HomeAssistant, mqtt) -> None:
+    entry = add_entry(hass)
+    await set_up(hass, entry)
+
+    registry = dr.async_get(hass)
+    devices = {
+        next(iter(device.identifiers))[1]: device
+        for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    assert sorted(devices) == [DEVICE, f"{DEVICE}_can1", f"{DEVICE}_can2"]
+    senquip = devices[DEVICE]
+    assert senquip.via_device_id is None
+    assert (senquip.manufacturer, senquip.model) == ("Senquip", "QUAD-C2")
+    for port, model in (("can1", "CAN 1"), ("can2", "CAN 2")):
+        device = devices[f"{DEVICE}_{port}"]
+        assert device.via_device_id == senquip.id
+        assert device.model == model
+
+
+async def test_setup_is_tried_again_while_mqtt_is_not_available(hass: HomeAssistant, mqtt) -> None:
+    mqtt.available = False
+    entry = add_entry(hass)
+
+    assert await set_up(hass, entry) is False
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hasattr(entry, "runtime_data")
+    assert mqtt.subscribed(TOPIC) == 0
+    assert _unique_ids(hass, entry) == []
+
+    mqtt.available = True
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert _unique_ids(hass, entry) == ALL_UNIQUE_IDS
+
+
+async def test_a_refused_subscription_fails_the_setup(hass: HomeAssistant, mqtt, monkeypatch) -> None:
+    async def refuse(*args, **kwargs):
+        raise HomeAssistantError("the broker refused the subscription")
+
+    entry = add_entry(hass)
+    with monkeypatch.context() as patched:
+        patched.setattr("homeassistant.components.mqtt.async_subscribe", refuse)
+        assert await set_up(hass, entry) is False
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert not hasattr(entry, "runtime_data")
+    assert mqtt.subscribed(TOPIC) == 0
+
+
+async def test_a_platform_that_cannot_be_loaded_leaves_nothing_running(
+    hass: HomeAssistant, mqtt, monkeypatch
+) -> None:
+    """Home Assistant does not unload an entry whose setup failed.
+
+    By then the coordinator is subscribed and on the entry, where
+    ``Configure`` and a diagnostics download would find it.
+    """
+    monkeypatch.setattr("custom_components.senquip.PLATFORMS", ["sensor", "no_such_platform"])
+    entry = add_entry(hass)
+
+    assert await set_up(hass, entry) is False
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert not hasattr(entry, "runtime_data")
+    assert mqtt.subscribed(TOPIC) == 0
+
+
+async def test_unload_stops_listening(hass: HomeAssistant, mqtt, caplog) -> None:
+    entry = add_entry(hass)
+    await set_up(hass, entry)
+    mqtt.publish(TOPIC, ENGINE_ON)
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert not hasattr(entry, "runtime_data")
+    assert mqtt.subscribed(TOPIC) == 0
+    assert state_of(hass, "can.can2.j1939.spn190").state == "unavailable"
+    assert errors(caplog) == []
+
+
+async def test_reload_keeps_the_entities_and_goes_on_reading(hass: HomeAssistant, mqtt, caplog) -> None:
+    entry = add_entry(hass)
+    await set_up(hass, entry)
+    before = _entity_ids(hass, entry)
+
+    assert await hass.config_entries.async_reload(entry.entry_id) is True
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert _entity_ids(hass, entry) == before
+    assert mqtt.subscribed(TOPIC) == 1
+    mqtt.publish(TOPIC, ENGINE_ON)
+    await hass.async_block_till_done()
+    assert state_of(hass, "can.can2.j1939.spn190").state == "1845.0"
+    assert errors(caplog) == []
+
+
+async def test_removing_the_entry_deletes_what_it_stored(
+    hass: HomeAssistant, mqtt, tmp_path: Path
+) -> None:
+    entry = add_entry(hass)
+    await set_up(hass, entry)
+    mqtt.publish(TOPIC, ENGINE_ON_WITH_FAULT)
+    await hass.async_block_till_done()
+    # Unloading writes the recorded CAN frames and the fault log at once
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    stored = [
+        tmp_path / ".storage" / can_catalogue_store_key(DEVICE),
+        tmp_path / ".storage" / fault_history_store_key(DEVICE, "can2"),
+    ]
+    assert [path.exists() for path in stored] == [True, True]
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert [path.exists() for path in stored] == [False, False]
+    assert sorted(p.name for p in (tmp_path / ".storage").glob("senquip.*")) == []
+
+
+async def test_a_second_senquip_on_another_topic_is_set_up_beside_the_first(
+    hass: HomeAssistant, mqtt
+) -> None:
+    first = add_entry(hass)
+    other = entry_data(["internal.main.vin"], device_id="DEMOPORT1", ports=("internal",))
+    other["mqtt_topic"] = "senquip/quad/port/json"
+    second = add_entry(hass, other, entry_id="senquipport")
+
+    # Setting up the first entry of an integration sets up all of its entries
+    assert await set_up(hass, first) is True
+
+    assert (first.state, second.state) == (ConfigEntryState.LOADED, ConfigEntryState.LOADED)
+    assert first.runtime_data is not second.runtime_data
+    assert _unique_ids(hass, second) == ["DEMOPORT1_connectivity", "DEMOPORT1_internal.main.vin"]
+
+
+async def test_an_entry_from_before_0_11_1_is_brought_up_to_date(hass: HomeAssistant, mqtt, caplog) -> None:
+    """Its battery voltage signals on a port without a profile get their J1939 numbers.
+
+    The sensor keeps its entity ID, and so its history: only the unique ID
+    in the entity registry moves with the signal.
+    """
+    selected = ["internal.main.vin", "can.can1.j1939.spn167", "can.can1.j1939.spn168"]
+    entry = add_entry(hass, entry_data(selected, ports=("internal", "can1")), minor_version=1)
+    registry = er.async_get(hass)
+    charging = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{DEVICE}_can.can1.j1939.spn167", config_entry=entry,
+        suggested_object_id="genset_charging_system_potential",
+    )
+    battery = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{DEVICE}_can.can1.j1939.spn168", config_entry=entry,
+        suggested_object_id="genset_battery_potential",
+    )
+
+    assert await set_up(hass, entry) is True
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 2
+    assert entry.data[CONF_SELECTED_SIGNALS] == [
+        "internal.main.vin",
+        "can.can1.j1939.spn168",
+        "can.can1.j1939.spn158",
+    ]
+    assert registry.async_get(charging.entity_id).unique_id == f"{DEVICE}_can.can1.j1939.spn168"
+    assert registry.async_get(battery.entity_id).unique_id == f"{DEVICE}_can.can1.j1939.spn158"
+    assert errors(caplog) == []

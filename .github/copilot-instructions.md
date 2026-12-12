@@ -121,11 +121,23 @@ DM1 (PGN 65226) is decoded separately from normal SPNs.
 
 ## Tests
 
-Run all:
+There are two sets, and they cannot share a run.
+
+`tests/` are unit tests that run without Home Assistant, against stubs, in a few seconds on any system:
 
 ```bash
 pytest tests/
 ```
+
+`tests_ha/` run in a real Home Assistant core (Linux, macOS or WSL), with Home Assistant installed beside `requirements_test_ha.txt`:
+
+```bash
+pytest tests_ha
+```
+
+Everything in them is Home Assistant's own (core, registries, config entry state machine, flow managers, entity platforms) except the MQTT transport: the `mqtt` fixture (`FakeMqtt` in `tests_ha/conftest.py`) replaces the two functions the integration calls, `mqtt.async_wait_for_mqtt_client` and `mqtt.async_subscribe`, and its `publish` delivers a payload. `support.add_entry` puts an entry in Home Assistant and `support.set_up` sets it up through `hass.config_entries.async_setup`. `@pytest.mark.storage({key: data})` writes `.storage` files before the core starts. The `pytest-homeassistant-custom-component` plugin is not used: its newest release (October 2026) is built for Home Assistant 2026.10 and does not load on 2026.12. The workflow runs these tests on Home Assistant 2026.11 and on the newest version.
+
+A change to setup, unload, the config or options flow, entity registration or device info needs a test in `tests_ha/`: the stubs accept what Home Assistant refuses. Two defects got past the stub tests that way, the entity that was not added (fixed in 0.11.4) and the setup flow that froze Home Assistant without MQTT (fixed in 0.12.0); `tests_ha/` now has a test for each. Logic that does not touch Home Assistant (decoders, payload parsing, the flow's helper functions) is tested in `tests/`.
 
 Current notable tests:
 

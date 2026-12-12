@@ -1,0 +1,6 @@
+# What the tests in tests_ha/ need beside Home Assistant itself, which they
+# run in. Install the Home Assistant version to test with next to these
+pytest
+pytest-asyncio
+# The MQTT integration, which the integration imports, needs its client library
+paho-mqtt
