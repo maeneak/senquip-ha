@@ -85,6 +85,20 @@ _DM1_RUNTIME_FIELDS: frozenset[str] = frozenset(
     }
 )
 
+# The DM1 fields as the signal list offers them, in its order: the value
+# shown as a sample, and whether the field is ticked
+_DM1_OFFERED: tuple[tuple[str, str | int, bool], ...] = (
+    ("active_fault", "No Active Fault", True),
+    ("active_fault_count", 0, True),
+    ("protect_lamp", "Off", True),
+    ("amber_warning", "Off", True),
+    ("red_stop", "Off", True),
+    ("mil", "Off", False),
+    ("active_spn", 0, False),
+    ("active_fmi", 0, False),
+    ("occurrence_count", 0, False),
+)
+
 # DM53 (active service-only DTCs): faults that light no lamp and so never
 # appear in DM1. Same frame layout as DM1; exposed as two signals per port
 _DM53_META_BY_FIELD: dict[str, SensorMeta] = {
@@ -337,71 +351,15 @@ class J1939CANProtocol:
                 )
 
         discovered.extend(
-            [
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.active_fault",
-                    name="DM1 Active Fault",
-                    sample_value="No Active Fault",
-                    unit=None,
-                    default_selected=True,
-                ),
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.active_fault_count",
-                    name="DM1 Active Fault Count",
-                    sample_value=0,
-                    unit=None,
-                    default_selected=True,
-                ),
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.protect_lamp",
-                    name="DM1 Protect Lamp",
-                    sample_value="Off",
-                    unit=None,
-                    default_selected=True,
-                ),
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.amber_warning",
-                    name="DM1 Amber Warning",
-                    sample_value="Off",
-                    unit=None,
-                    default_selected=True,
-                ),
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.red_stop",
-                    name="DM1 Red Stop",
-                    sample_value="Off",
-                    unit=None,
-                    default_selected=True,
-                ),
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.mil",
-                    name="DM1 MIL Lamp",
-                    sample_value="Off",
-                    unit=None,
-                    default_selected=False,
-                ),
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.active_spn",
-                    name="DM1 Active SPN",
-                    sample_value=0,
-                    unit=None,
-                    default_selected=False,
-                ),
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.active_fmi",
-                    name="DM1 Active FMI",
-                    sample_value=0,
-                    unit=None,
-                    default_selected=False,
-                ),
-                ProtocolDiscoveredSignal(
-                    key=f"can.{port_id}.j1939.dm1.occurrence_count",
-                    name="DM1 Occurrence Count",
-                    sample_value=0,
-                    unit=None,
-                    default_selected=False,
-                ),
-            ]
+            ProtocolDiscoveredSignal(
+                key=f"can.{port_id}.j1939.dm1.{field}",
+                # The name the entity has
+                name=_DM1_META[field].name,
+                sample_value=sample,
+                unit=None,
+                default_selected=selected,
+            )
+            for field, sample, selected in _DM1_OFFERED
         )
 
         # Service-only faults are offered only when the ECU sends DM53

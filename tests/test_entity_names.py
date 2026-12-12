@@ -29,7 +29,7 @@ from custom_components.senquip.can_protocols.j1939.database import (
     PGNDefinition,
     SPNDefinition,
 )
-from custom_components.senquip.can_protocols.j1939.decoder import J1939Decoder
+from custom_components.senquip.can_protocols.j1939.decoder import J1939Decoder, _name_key
 from custom_components.senquip.can_protocols.registry import get_can_protocol
 from custom_components.senquip.const import KNOWN_INTERNAL_SENSORS, SensorMeta
 from custom_components.senquip.sensor import (
@@ -73,7 +73,9 @@ def test_no_signal_of_the_bundled_tables_needs_its_acronym(label):
 
     assert names == [decoder.get_spn_def(spn).name for spn in decoded]
     assert not [name for name in names if "(" in name]
-    assert len({name.casefold() for name in names}) == len(names)
+    assert len({_name_key(name) for name in names}) == len(names)
+    # As written: no name has spacing that the told-apart names would lose
+    assert names == [" ".join(name.split()) for name in names]
 
 
 def test_a_signal_is_called_by_its_name():
@@ -126,6 +128,50 @@ def test_two_signals_with_one_name_in_one_message_are_told_apart_by_number():
     assert decoder.spn_display_name(800001) == "Oil Level (SPN 800001)"
     assert decoder.spn_display_name(800002) == "Oil Level (SPN 800002)"
     assert decoder.spn_display_name(800003) == "Oil Level (MAKER2)"
+
+
+def test_acronyms_that_differ_only_in_case_do_not_tell_two_signals_apart():
+    decoder = _decoder_with(
+        _spn(800001, "Engine speed", 65300), pgns={65300: ("eec1", (800001,))}
+    )
+    assert decoder.spn_display_name(190) == "Engine Speed (SPN 190)"
+    assert decoder.spn_display_name(800001) == "Engine speed (SPN 800001)"
+
+
+@pytest.mark.parametrize(
+    "written", ["Engine Speed ", "Engine  Speed", "engine-speed", "Engine_Speed", " Engine Speed."]
+)
+def test_names_that_differ_only_in_spacing_or_punctuation_are_told_apart(written):
+    """Home Assistant makes one entity ID of both, and they read alike."""
+    decoder = _decoder_with(
+        _spn(800001, written, 65300), pgns={65300: ("MAKER1", (800001,))}
+    )
+    assert decoder.spn_display_name(190) == "Engine Speed (EEC1)"
+    assert decoder.spn_display_name(800001) == f"{' '.join(written.split())} (MAKER1)"
+
+
+def test_a_name_that_reads_like_another_with_its_acronym_is_told_apart():
+    """A profile names a signal the way another one ends up being shown."""
+    decoder = _decoder_with(
+        _spn(800001, "Engine Speed", 65300),
+        _spn(800002, "Engine Speed (EEC1)", 65300),
+        pgns={65300: ("MAKER1", (800001, 800002))},
+    )
+
+    shown = {spn: decoder.spn_display_name(spn) for spn in (190, 800001, 800002)}
+
+    assert shown == {
+        190: "Engine Speed (SPN 190)",
+        800001: "Engine Speed (MAKER1)",
+        800002: "Engine Speed (EEC1) (SPN 800002)",
+    }
+
+
+@pytest.mark.parametrize("label", sorted(_decoders()))
+def test_no_two_signals_are_shown_under_one_name(label):
+    decoder = _decoders()[label]
+    decoded = [spn for spn in decoder._spn_db if decoder.is_spn_decoded(spn)]
+    assert len({_name_key(decoder.spn_display_name(spn)) for spn in decoded}) == len(decoded)
 
 
 def test_a_message_without_an_acronym_gives_the_number():
@@ -190,6 +236,53 @@ def test_every_keyed_sensor_has_the_name_the_flows_show():
         assert re.fullmatch(r"[a-z0-9_]+", key), key
         name = texts[key]["name"].format(**(meta.translation_placeholders or {}))
         assert name == meta.name, key
+
+
+def test_the_fault_fields_are_listed_under_their_entity_names():
+    """The signal list takes the name of a DM1 or DM53 field from its meta."""
+    decoder, _ = J1939.build_decoder([])
+    dm53 = {"id": 0x18FCD100, "data": "03FF0D0E0203FFFF"}
+
+    listed = {
+        signal.key.split(".j1939.")[1].replace(".", "_"): signal.name
+        for signal in J1939.discover_signals([EEC1, dm53], "can1", decoder)
+        if ".dm1." in signal.key or ".dm53." in signal.key
+    }
+
+    texts = _texts()
+    assert listed == {
+        key: text["name"]
+        for key, text in texts.items()
+        if key.startswith(("dm1_", "dm53_")) and key != "dm1_fault_history"
+    }
+    assert len(listed) == 11
+
+
+def test_every_fault_field_is_offered_once_and_in_the_order_of_the_list():
+    offered = [field for field, _, _ in j1939_protocol._DM1_OFFERED]
+    assert set(offered) == set(j1939_protocol._DM1_META) == j1939_protocol._DM1_RUNTIME_FIELDS
+    assert len(offered) == len(set(offered))
+    decoder, _ = J1939.build_decoder([])
+    keys = [signal.key for signal in J1939.discover_signals([EEC1], "can1", decoder)]
+    assert keys[-9:] == [f"can.can1.j1939.dm1.{field}" for field in offered]
+    # As the list has always been: the fault first, the lamps, then the detail
+    assert j1939_protocol._DM1_OFFERED == (
+        ("active_fault", "No Active Fault", True),
+        ("active_fault_count", 0, True),
+        ("protect_lamp", "Off", True),
+        ("amber_warning", "Off", True),
+        ("red_stop", "Off", True),
+        ("mil", "Off", False),
+        ("active_spn", 0, False),
+        ("active_fmi", 0, False),
+        ("occurrence_count", 0, False),
+    )
+    signals = {
+        signal.key: signal for signal in J1939.discover_signals([EEC1], "can1", decoder)
+    }
+    for field, sample, selected in j1939_protocol._DM1_OFFERED:
+        signal = signals[f"can.can1.j1939.dm1.{field}"]
+        assert (signal.sample_value, signal.default_selected, signal.unit) == (sample, selected, None)
 
 
 def test_the_texts_name_no_sensor_that_does_not_exist():
