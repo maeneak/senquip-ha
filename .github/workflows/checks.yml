@@ -29,3 +29,14 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements_test.txt
       - run: pytest tests/
+
+  # Checks what HACS requires of the repository. The files are read from the
+  # branch being checked. The description, the topics and the issue tracker
+  # are read from GitHub as they are set at that moment
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
