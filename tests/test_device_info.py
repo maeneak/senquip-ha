@@ -287,6 +287,32 @@ class TestPlatformEntities:
         assert len(entities) == 12
         assert [entity for entity in entities if entity.should_poll] == []
 
+    def test_a_class_with_add_or_remove_hooks_takes_a_new_entity_id_in_place(self):
+        """Home Assistant's rule for custom integrations, until 2027.11.
+
+        An entity whose class defines one of these hooks is removed and added
+        again when its entity ID is changed, unless that class or a subclass
+        of it defines ``async_entity_id_changed``.
+        """
+        hooks = (
+            "async_prepare_to_add_to_hass",
+            "async_added_to_hass",
+            "async_will_remove_from_hass",
+        )
+        with_hooks = set()
+        for entity in _set_up().entities:
+            own = [
+                cls
+                for cls in type(entity).__mro__
+                if cls.__module__.startswith("custom_components.senquip")
+            ]
+            opted_in = [cls for cls in own if "async_entity_id_changed" in cls.__dict__]
+            for cls in own:
+                if any(hook in cls.__dict__ for hook in hooks):
+                    with_hooks.add(cls)
+                    assert any(issubclass(owner, cls) for owner in opted_in), cls.__name__
+        assert with_hooks == {SenquipDM1FaultHistorySensor}
+
     def test_both_fault_history_sensors_are_linked(self, with_via_device_id):
         histories = [
             e for e in _set_up().added["sensor"] if isinstance(e, SenquipDM1FaultHistorySensor)

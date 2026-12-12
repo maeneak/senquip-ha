@@ -44,15 +44,18 @@ _NOW = round(time.time(), 1)
 EEC1_1845_RPM = "F07D82A83900F482"
 ENGINE_ON = {
     "deviceid": DEVICE,
-    "ts": _NOW - 10.3,
+    "ts": _NOW - 15.3,
     "vin": 28.1,
     "can1": [{"id": 0x0CF00400, "data": "F07D82DC2E00F482"}],
     "can2": [{"id": 0x0CF00400, "data": EEC1_1845_RPM}],
 }
-ENGINE_OFF = {"deviceid": DEVICE, "ts": _NOW - 5.0, "vin": 27.9}
+ENGINE_OFF = {"deviceid": DEVICE, "ts": _NOW - 10.0, "vin": 27.9}
 # The engine control unit on CAN 2 reports one active fault: SPN 520198, FMI 2
 DM1_FAULT_FRAME = {"id": 0x1CFECA27, "data": "C1FF06F0E201FFFF"}
-ENGINE_ON_WITH_FAULT = {**ENGINE_ON, "ts": _NOW, "can2": [*ENGINE_ON["can2"], DM1_FAULT_FRAME]}
+ENGINE_ON_WITH_FAULT = {**ENGINE_ON, "ts": _NOW - 5.0, "can2": [*ENGINE_ON["can2"], DM1_FAULT_FRAME]}
+# Then it reports that no fault is active any more
+DM1_NO_FAULT_FRAME = {"id": 0x1CFECA27, "data": "C0FF00000000FFFF"}
+ENGINE_ON_FAULT_CLEARED = {**ENGINE_ON, "ts": _NOW, "can2": [*ENGINE_ON["can2"], DM1_NO_FAULT_FRAME]}
 
 
 def entry_data(

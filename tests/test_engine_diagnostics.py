@@ -393,23 +393,6 @@ class TestBigEndianLogCorrection:
         assert 520202 in spns
         assert 131582 not in spns  # 520202 corrected a second time
 
-    def test_restore_state_log_converted_for_every_source(self):
-        """0.6.0 decoded every source on the MAN port big-endian."""
-        log_v060 = {"entries": [
-            _entry(0, 22407, 14, "SPN 22407: Unknown SPN 22407"),
-            # Coolant SPN 110 from a gearbox ECU (bytes 6E 00 00) read big-endian
-            _entry(3, 225280, 0, "SPN 225280: Unknown SPN 225280"),
-        ]}
-        coord = _coordinator()
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
-        sensor._stub_last_extra_data = MagicMock(as_dict=MagicMock(return_value=log_v060))
-        asyncio.run(sensor.async_added_to_hass())
-        by_source = {e["source_address"]: e for e in sensor.extra_state_attributes["faults"]}
-        assert by_source[0]["spn"] == 520202
-        assert by_source[3]["spn"] == 110
-        assert by_source[3]["description"].startswith("SPN 110: Engine Coolant Temperature")
-        assert Store.saved[STORE_KEY]["entries"] == sensor.extra_state_attributes["faults"]
-
     def test_corrected_even_if_profile_fails_to_load(self):
         """The decision uses the fixed 0.7.0 rules, not today's decoder."""
         Store.saved[LEGACY_KEY] = LOG_V070

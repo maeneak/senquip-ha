@@ -275,20 +275,17 @@ class CoordinatorEntity:
         """As in Home Assistant: the coordinator says when there is data."""
         return False
 
+    async def async_added_to_hass(self):
+        pass
+
+    async def async_will_remove_from_hass(self):
+        pass
+
     def _handle_coordinator_update(self):
         self.async_write_ha_state()
 
     def async_write_ha_state(self):
         self.state_writes += 1
-
-
-# ---------------------------------------------------------------------------
-# homeassistant.helpers.restore_state
-# ---------------------------------------------------------------------------
-
-class ExtraStoredData:
-    def as_dict(self):
-        raise NotImplementedError
 
 
 # ---------------------------------------------------------------------------
@@ -335,21 +332,6 @@ class Store:
 
     async def async_remove(self):
         Store.saved.pop(self.key, None)
-
-
-class RestoreEntity:
-    """Stub — set ``_stub_last_extra_data`` on an instance to simulate a restore."""
-
-    _stub_last_extra_data = None
-
-    async def async_added_to_hass(self):
-        pass
-
-    async def async_will_remove_from_hass(self):
-        pass
-
-    async def async_get_last_extra_data(self):
-        return self._stub_last_extra_data
 
 
 # ---------------------------------------------------------------------------
