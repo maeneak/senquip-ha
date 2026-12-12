@@ -200,25 +200,34 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Take over the running totals held before a restart or a reload.
 
         Called before the subscription, so that the first reading is already
-        compared with them. A total whose signal is no longer selected is
-        dropped. A failure starts with none held.
+        compared with them. A total whose signal is no longer selected, or
+        that is not a number, is dropped, and the file is written again
+        without it: left there, it would be held again when its signal is
+        selected later, however old it is by then. A failure starts with
+        none held.
         """
         try:
             stored = await self._held_totals_store.async_load()
+            totals = stored.get("totals") if isinstance(stored, dict) else None
+            kept = {
+                key: value
+                for key, value in (totals.items() if isinstance(totals, dict) else ())
+                if key in self._selected and self._is_numeric_state_value(value)
+            }
         except Exception:  # noqa: BLE001 - never block setup on the held totals
             _LOGGER.exception("Could not load the held running totals for %s", self._device_id)
             return
-        totals = stored.get("totals") if isinstance(stored, dict) else None
-        if not isinstance(totals, dict):
-            return
-        for key, value in totals.items():
-            if key in self._selected and self._is_numeric_state_value(value):
-                self._held_totals[key] = value
+        self._held_totals.update(kept)
+        if stored is not None and kept != totals:
+            self._schedule_held_totals_save()
 
     async def async_save_held_totals(self) -> None:
         """Write the held totals now, if any has changed since the last write.
 
-        The write replaces the delayed one that is pending.
+        The write replaces the delayed one that is pending. Home Assistant
+        logs a write that fails and does not raise, so a failure cannot be
+        seen here: the file then stays as old as the last write, as it does
+        after a power cut.
         """
         if not self._held_totals_save_pending:
             return
@@ -486,11 +495,10 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @staticmethod
     def _is_valid_state_value(value: Any) -> bool:
         """Return whether a parsed value can be published as sensor state."""
-        if value is None:
-            return False
-        if isinstance(value, float) and not math.isfinite(value):
-            return False
-        return isinstance(value, (str, int, float, bool))
+        if isinstance(value, (str, bool)):
+            return True
+        # A number has to be finite, and an integer has to fit a float
+        return SenquipDataCoordinator._is_numeric_state_value(value)
 
     @staticmethod
     def _is_numeric_state_value(value: Any) -> bool:
@@ -498,7 +506,10 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(value, bool):
             return False
         if isinstance(value, (int, float)):
-            return math.isfinite(float(value))
+            try:
+                return math.isfinite(float(value))
+            except OverflowError:  # an integer too large for a float
+                return False
         return False
 
     def _resolve_state_class(self, signal_key: str) -> SensorStateClass | None:
@@ -591,6 +602,10 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         a few counts. One that keeps counting without reaching it is a
         different count, such as a replaced or corrected ECU: holding on
         would leave the sensor at a figure the engine no longer reports.
+
+        The rises are counted from the start of this coordinator. The held
+        total is kept across a restart and a reload, the count is not, so
+        after either the lower reading has to rise that many times again.
         """
         reading = float(value)
         previous, rises = self._lower_totals.get(key, (reading, 0))

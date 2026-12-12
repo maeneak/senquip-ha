@@ -58,11 +58,12 @@ MAX_STATE_LENGTH = 255
 HELD_TOTAL_RISES = 10
 
 # The held totals are saved to .storage, so that a restart of Home Assistant
-# or a reload does not lose them. A running engine changes its totals with
-# every payload: they are written at most this often (seconds), and when the
-# coordinator stops
+# or a reload does not lose them. A total that counts changes with every
+# payload: they are written at most this often (seconds), which is as often
+# as Home Assistant writes its own restore states, and when the coordinator
+# stops
 HELD_TOTALS_STORE_VERSION = 1
-HELD_TOTALS_SAVE_DELAY = 600
+HELD_TOTALS_SAVE_DELAY = 900
 
 
 def held_totals_store_key(device_id: str) -> str:

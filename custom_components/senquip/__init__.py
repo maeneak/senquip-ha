@@ -280,10 +280,13 @@ async def _async_stop_coordinator(coordinator: SenquipDataCoordinator) -> None:
         await coordinator.async_save_can_catalogue()
     except Exception:  # noqa: BLE001 - stopping must not fail on the history
         _LOGGER.exception("Could not save CAN frame history")
-    try:
-        await coordinator.async_save_held_totals()
-    except Exception:  # noqa: BLE001 - nor on the held totals
-        _LOGGER.exception("Could not save the held running totals")
+    finally:
+        # Also when the write above is cancelled: the delayed save of the
+        # held totals must not stay pending either
+        try:
+            await coordinator.async_save_held_totals()
+        except Exception:  # noqa: BLE001 - nor on the held totals
+            _LOGGER.exception("Could not save the held running totals")
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> bool:

@@ -561,7 +561,24 @@ def test_a_total_whose_signal_is_no_longer_selected_is_dropped():
     stub = _TotalProtocolStub()
     Store.saved[TOTALS_KEY] = {"totals": {stub.KEY: 500.0, "can.can1.j1939.spn247": 9.0}}
 
-    assert _started_again(stub)._held_totals == {stub.KEY: 500.0}
+    again = _started_again(stub)
+
+    assert again._held_totals == {stub.KEY: 500.0}
+    # ...and from the file: left there, it would be held again, however old,
+    # when the signal is selected later
+    again._held_totals_store.flush()
+    assert Store.saved[TOTALS_KEY] == {"totals": {stub.KEY: 500.0}}
+
+
+def test_loading_totals_that_are_all_kept_writes_nothing():
+    stub = _TotalProtocolStub()
+    Store.saved[TOTALS_KEY] = {"totals": {stub.KEY: 500.0}}
+
+    again = _started_again(stub)
+
+    assert again._held_totals_store.save_calls == 0
+    asyncio.run(_async_stop_coordinator(again))
+    assert again._held_totals_store.save_calls == 0
 
 
 @pytest.mark.parametrize(
@@ -576,6 +593,7 @@ def test_a_total_whose_signal_is_no_longer_selected_is_dropped():
         {"totals": {_TotalProtocolStub.KEY: True}},
         {"totals": {_TotalProtocolStub.KEY: None}},
         {"totals": {_TotalProtocolStub.KEY: float("nan")}},
+        {"totals": {_TotalProtocolStub.KEY: 10**400}},  # too large for a float
     ],
 )
 def test_stored_totals_that_cannot_be_used_are_left_out(stored):
@@ -586,6 +604,11 @@ def test_stored_totals_that_cannot_be_used_are_left_out(stored):
     again = _started_again(stub)
 
     assert again._held_totals == {}
+    # A file that held something unusable is replaced. No file: none is made
+    store = again._held_totals_store
+    assert store.save_calls == (0 if stored is None else 1)
+    store.flush()
+    assert Store.saved.get(TOTALS_KEY) == (None if stored is None else {"totals": {}})
     assert _feed(again, stub, [48210.0]) == [48210.0]
 
 
@@ -623,3 +646,38 @@ def test_removing_the_entry_deletes_the_held_totals():
     asyncio.run(async_remove_entry(MagicMock(), ConfigEntry(data={CONF_DEVICE_ID: "DEV1"})))
 
     assert TOTALS_KEY not in Store.saved
+
+
+def test_a_cancelled_stop_still_takes_the_delayed_save_of_the_totals(caplog):
+    """Left pending, it would be written later over the file of the
+    coordinator that follows this one."""
+    coordinator, stub = _total_coordinator()
+    _feed(coordinator, stub, [100.0])
+
+    async def cancelled():
+        raise asyncio.CancelledError
+
+    coordinator.async_save_can_catalogue = cancelled
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(_async_stop_coordinator(coordinator))
+
+    assert Store.saved[TOTALS_KEY] == {"totals": {stub.KEY: 100.0}}
+    assert coordinator._held_totals_save_pending is False
+
+
+# ── Numbers that are not usable ─────────────────────────────────────────
+
+
+def test_an_integer_too_large_for_a_float_is_ignored():
+    """JSON can hold one. It is not a reading, and must not stop the payload."""
+    coordinator = _build_coordinator(["internal.main.vin", "internal.main.vsys"])
+
+    coordinator._handle_message(_message({"deviceid": "DEV1", "vin": 10**400, "vsys": 12.3}))
+
+    assert coordinator.data == {"internal.main.vsys": 12.3}
+
+
+def test_a_total_too_large_for_a_float_is_ignored():
+    coordinator, stub = _total_coordinator()
+
+    assert _feed(coordinator, stub, [5000.0, 10**400, 5000.5]) == [5000.0, 5000.0, 5000.5]
