@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 from .database import PGN_DATABASE, SPN_DATABASE, PGNDefinition, SPNDefinition
@@ -147,6 +148,15 @@ class DM1Result:
     occurrence_count: int
 
 
+def _name_key(name: str) -> str:
+    """What two names share when they cannot be told apart.
+
+    Names that differ only in case, spacing or punctuation read alike, and
+    Home Assistant makes one entity ID of them.
+    """
+    return re.sub(r"[\W_]+", " ", name).strip().casefold()
+
+
 class J1939Decoder:
     """Decode J1939 CAN bus frames into physical values."""
 
@@ -168,6 +178,9 @@ class J1939Decoder:
         self._dm1_config = dm1_config
         # SPNs listed by some PGN; built on first use by is_spn_decoded
         self._carried_spns: frozenset[int] | None = None
+        # The shown name of each SPN whose own name another SPN has too;
+        # built on first use by spn_display_name
+        self._told_apart_names: dict[int, str] | None = None
         # One decoder is built per port, so these track that port's DM1 / DM53 sources
         self.dm1_tracker = DM1SourceTracker()
         self.dm53_tracker = DM1SourceTracker()
@@ -437,6 +450,53 @@ class J1939Decoder:
                 spn for pgn_def in self._pgn_db.values() for spn in pgn_def.spns
             )
         return spn_num in self._carried_spns
+
+    def spn_display_name(self, spn_num: int) -> str | None:
+        """Return the name to show for an SPN, or None without a definition.
+
+        Its own name ("Engine Speed"). Only when another SPN that this
+        decoder reads has the same name is something added to tell the two
+        apart: the acronym of the message it comes in ("Engine Speed
+        (EEC1)"), or its number when the message has no acronym or the
+        names are still the same. Names that differ only in case, spacing
+        or punctuation count as the same.
+        The built-in table has no such pair; a profile can add one.
+        """
+        spn_def = self._spn_db.get(spn_num)
+        if spn_def is None:
+            return None
+        if self._told_apart_names is None:
+            self._told_apart_names = self._names_told_apart()
+        return self._told_apart_names.get(spn_num, spn_def.name)
+
+    def _names_told_apart(self) -> dict[int, str]:
+        """The shown names of the decoded SPNs that would share a name."""
+        names = {
+            number: " ".join(definition.name.split())
+            for number, definition in self._spn_db.items()
+            if self.is_spn_decoded(number)
+        }
+        shown: dict[int, str] = {}
+
+        def sharing() -> list[list[int]]:
+            """The SPNs, by name, whose shown name another SPN has too."""
+            by_name: dict[str, list[int]] = {}
+            for number, name in names.items():
+                by_name.setdefault(_name_key(shown.get(number, name)), []).append(number)
+            return [numbers for numbers in by_name.values() if len(numbers) > 1]
+
+        # First the acronym of the message, or the number without one
+        for numbers in sharing():
+            for number in numbers:
+                pgn_def = self._pgn_db.get(self._spn_db[number].pgn)
+                acronym = " ".join(pgn_def.acronym.split()) if pgn_def else ""
+                shown[number] = f"{names[number]} ({acronym or f'SPN {number}'})"
+        # Then the number for those still not told apart: two of one
+        # message, or a name that reads like another one with its acronym
+        for numbers in sharing():
+            for number in numbers:
+                shown[number] = f"{names[number]} (SPN {number})"
+        return shown
 
     def decode_frame(self, can_id: int, hex_data: str) -> dict[int, float | str | None]:
         """Decode all known SPNs from a single CAN frame.

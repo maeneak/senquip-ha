@@ -9,6 +9,7 @@ from custom_components.senquip.binary_sensor import (
     SenquipCANRunningSensor,
     SenquipDeviceConnectivitySensor,
 )
+from tests.ha_stubs import BinarySensorDeviceClass
 
 
 class _FakeCoordinator:
@@ -51,10 +52,12 @@ class TestDeviceConnectivity:
         sensor = SenquipDeviceConnectivitySensor(coord, "dev1", "My Senquip")
         assert sensor._attr_unique_id == "dev1_connectivity"
 
-    def test_name(self):
+    def test_named_by_its_device_class(self):
+        """Home Assistant calls it "Connectivity", in the user's language."""
         coord = _FakeCoordinator()
         sensor = SenquipDeviceConnectivitySensor(coord, "dev1", "My Senquip")
-        assert sensor._attr_name == "Connectivity"
+        assert "_attr_name" not in vars(sensor)
+        assert sensor._attr_device_class == BinarySensorDeviceClass.CONNECTIVITY
 
 
 # ---------------------------------------------------------------------------
@@ -128,10 +131,12 @@ class TestCANRunning:
         sensor = SenquipCANRunningSensor(coord, "dev1", "My Senquip", "can2")
         assert sensor._attr_unique_id == "dev1_can2_device_active"
 
-    def test_name(self):
+    def test_named_by_its_device_class(self):
+        """Home Assistant calls it "Running", in the user's language."""
         coord = _FakeCoordinator()
         sensor = SenquipCANRunningSensor(coord, "dev1", "My Senquip", "can1")
-        assert sensor._attr_name == "Running"
+        assert "_attr_name" not in vars(sensor)
+        assert sensor._attr_device_class == BinarySensorDeviceClass.RUNNING
 
     def test_no_entity_category(self):
         """The running sensor should NOT be diagnostic — visible in dashboards."""

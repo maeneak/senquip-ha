@@ -99,7 +99,7 @@ def test_water_in_fuel_indicator():
 
 def test_new_spns_are_enums_in_home_assistant():
     meta = J1939.resolve_signal_meta("can.can1.j1939.spn3543", BASE)
-    assert meta.name == "Engine Operating State (EOI)"
+    assert meta.name == "Engine Operating State"
     assert "Running" in meta.options
     assert J1939.resolve_signal_meta("can.can1.j1939.spn97", BASE).options == ["No", "Yes"]
 

@@ -1,0 +1,87 @@
+{
+    "entity": {
+        "sensor": {
+            "dm1_active_fault": {
+                "default": "mdi:engine"
+            },
+            "dm1_active_fault_count": {
+                "default": "mdi:alert-circle-check-outline"
+            },
+            "dm1_active_fmi": {
+                "default": "mdi:identifier"
+            },
+            "dm1_active_spn": {
+                "default": "mdi:identifier"
+            },
+            "dm1_amber_warning": {
+                "default": "mdi:alert"
+            },
+            "dm1_fault_history": {
+                "default": "mdi:clipboard-text-clock"
+            },
+            "dm1_mil": {
+                "default": "mdi:engine-outline"
+            },
+            "dm1_occurrence_count": {
+                "default": "mdi:counter"
+            },
+            "dm1_protect_lamp": {
+                "default": "mdi:alert-circle"
+            },
+            "dm1_red_stop": {
+                "default": "mdi:alert-octagon"
+            },
+            "dm53_active_fault": {
+                "default": "mdi:wrench-clock"
+            },
+            "dm53_active_fault_count": {
+                "default": "mdi:counter"
+            },
+            "internal_accel_x": {
+                "default": "mdi:axis-x-arrow"
+            },
+            "internal_accel_y": {
+                "default": "mdi:axis-y-arrow"
+            },
+            "internal_accel_z": {
+                "default": "mdi:axis-z-arrow"
+            },
+            "internal_angle": {
+                "default": "mdi:angle-acute"
+            },
+            "internal_din": {
+                "default": "mdi:electric-switch"
+            },
+            "internal_motion": {
+                "default": "mdi:motion-sensor"
+            },
+            "internal_pitch": {
+                "default": "mdi:rotate-3d-variant"
+            },
+            "internal_pulse1": {
+                "default": "mdi:pulse"
+            },
+            "internal_pulse2": {
+                "default": "mdi:pulse"
+            },
+            "internal_roll": {
+                "default": "mdi:rotate-3d-variant"
+            },
+            "internal_state": {
+                "default": "mdi:state-machine"
+            },
+            "internal_wifi_ip": {
+                "default": "mdi:ip-network"
+            },
+            "j1939_raw_pgn": {
+                "default": "mdi:numeric"
+            },
+            "last_event": {
+                "default": "mdi:alert-circle-outline"
+            },
+            "raw_pgn": {
+                "default": "mdi:numeric"
+            }
+        }
+    }
+}

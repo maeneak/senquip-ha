@@ -59,7 +59,7 @@ def _resolve_sensor_meta(sensor_key: str, coordinator: SenquipDataCoordinator) -
             name="Last Event",
             state_class=None,
             entity_category=EntityCategory.DIAGNOSTIC,
-            icon="mdi:alert-circle-outline",
+            translation_key="last_event",
         )
 
     if sensor_key.startswith("can."):
@@ -148,7 +148,14 @@ class SenquipSensorEntity(SenquipEntity, SensorEntity):
         super().__init__(coordinator)
         self._sensor_key = sensor_key
         self._attr_unique_id = f"{device_id}_{sensor_key}"
-        self._attr_name = sensor_meta.name
+        if sensor_meta.translation_key is not None:
+            # Named by translations/ and given its icon by icons.json. A
+            # name set here would be used in place of the translation
+            self._attr_translation_key = sensor_meta.translation_key
+            if sensor_meta.translation_placeholders is not None:
+                self._attr_translation_placeholders = sensor_meta.translation_placeholders
+        else:
+            self._attr_name = sensor_meta.name
 
         if sensor_meta.device_class is not None:
             self._attr_device_class = sensor_meta.device_class
@@ -171,8 +178,6 @@ class SenquipSensorEntity(SenquipEntity, SensorEntity):
             self._attr_native_unit_of_measurement = sensor_meta.unit
         if sensor_meta.entity_category is not None:
             self._attr_entity_category = sensor_meta.entity_category
-        if sensor_meta.icon is not None:
-            self._attr_icon = sensor_meta.icon
         if sensor_meta.options is not None:
             self._attr_options = sensor_meta.options
 
@@ -244,7 +249,8 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
     Each fault becoming active or clearing fires an ``EVENT_DM1_FAULT`` event.
     """
 
-    _attr_icon = "mdi:clipboard-text-clock"
+    # Its name is in translations/, its icon in icons.json
+    _attr_translation_key = "dm1_fault_history"
     # The full log is persisted in .storage; recording it on every change would
     # bloat the database. Count, active_faults and last_fault are recorded.
     _unrecorded_attributes = frozenset({"faults"})
@@ -264,7 +270,6 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
         self._device_name = port_name
         signal_key = f"can.{port_id}.j1939.dm1.fault_history"
         self._attr_unique_id = f"{device_id}_{signal_key}"
-        self._attr_name = "DM1 Fault History"
         self._attr_device_info = signal_device_info(
             signal_key, device_id, port_name, via_device_id
         )

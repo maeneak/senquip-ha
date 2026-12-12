@@ -148,7 +148,8 @@ class RawCANProtocol:
             return SensorMeta(
                 name=f"Raw PGN {pgn}",
                 state_class=None,
-                icon="mdi:numeric",
+                translation_key="raw_pgn",
+                translation_placeholders={"pgn": pgn},
             )
         return SensorMeta(name=signal_key, state_class=None)
 
