@@ -5,7 +5,16 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from ...const import MAX_STATE_LENGTH, SPN_STATE_CLASS_OVERRIDES, SPN_UNIT_TO_HA, EntityCategory, SensorDeviceClass, SensorMeta, SensorStateClass
+from ...const import (
+    MAX_STATE_LENGTH,
+    SPN_STATE_CLASS_OVERRIDES,
+    SPN_UNIT_TO_HA,
+    EntityCategory,
+    SensorDeviceClass,
+    SensorMeta,
+    SensorStateClass,
+    spn_display_precision,
+)
 from ...can_profiles.loader import CANProfile
 from ..base import PortDecode, ProtocolDiscoveredSignal, is_all_ff_sample
 from .database import PGN_DATABASE, SPN_DATABASE
@@ -688,11 +697,19 @@ class J1939CANProtocol:
                     SensorStateClass.MEASUREMENT,
                 )
             state_class = SPN_STATE_CLASS_OVERRIDES.get(spn_num, state_class)
+            precision = None
+            if unit is not None or device_class is not None:
+                # Not for a signal without a unit: its sensor may show text,
+                # which Home Assistant refuses from one with a precision
+                precision = spn_display_precision(
+                    spn_def.resolution, spn_def.offset, spn_def.unit
+                )
             return SensorMeta(
                 name=name,
                 device_class=device_class,
                 state_class=state_class,
                 unit=unit,
+                suggested_display_precision=precision,
             )
 
         if ".raw." in signal_key:

@@ -162,3 +162,86 @@ class TestJ1939Overlay:
         with pytest.raises(ValueError):
             parse_j1939_profile(profiles["bad.json"])
 
+
+def _profile_with(tmp_path: Path, *, pgn: dict | None = None, spn: dict | None = None):
+    """A profile with one message and one signal, changed as the test asks."""
+    _write_json(
+        tmp_path / "maker.json",
+        {
+            "name": "Maker",
+            "base_protocol": "j1939",
+            "protocol_data": {
+                "j1939": {
+                    "pgns": {
+                        "65300": {
+                            "name": "Maker 1",
+                            "acronym": "MAKER1",
+                            "length": 8,
+                            "spns": [800009],
+                            **(pgn or {}),
+                        }
+                    },
+                    "spns": {
+                        "800009": {
+                            "name": "Gear Oil Pressure",
+                            "pgn": 65300,
+                            "start_byte": 1,
+                            "start_bit": 1,
+                            "bit_length": 8,
+                            "resolution": 0.1,
+                            "offset": 0,
+                            "unit": "bar",
+                            **(spn or {}),
+                        }
+                    },
+                }
+            },
+        },
+    )
+    return discover_profiles(tmp_path)["maker.json"]
+
+
+class TestNumbersOfAProfile:
+    """Python takes true as 1 and reads NaN from a JSON file. Neither is a number here."""
+
+    def test_the_profile_is_read_as_it_stands(self, tmp_path: Path):
+        _, spn_db, _ = parse_j1939_profile(_profile_with(tmp_path))
+        assert (spn_db[800009].resolution, spn_db[800009].offset) == (0.1, 0)
+
+    @pytest.mark.parametrize("field", ["resolution", "offset", "min_value", "max_value"])
+    @pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), "0.1"])
+    def test_a_value_that_is_not_a_number_is_refused(self, tmp_path: Path, field, value):
+        profile = _profile_with(tmp_path, spn={field: value})
+        with pytest.raises(ValueError, match=f"SPN '{field}' must be a number"):
+            parse_j1939_profile(profile)
+
+    @pytest.mark.parametrize("field", ["pgn", "start_byte", "start_bit", "bit_length"])
+    @pytest.mark.parametrize("value", [True, False, 1.5, "1"])
+    def test_a_position_that_is_not_a_whole_number_is_refused(self, tmp_path: Path, field, value):
+        profile = _profile_with(tmp_path, spn={field: value})
+        with pytest.raises(ValueError, match=f"SPN '{field}' must be an integer"):
+            parse_j1939_profile(profile)
+
+    @pytest.mark.parametrize("value", [True, 8.0, "8"])
+    def test_a_length_that_is_not_a_whole_number_is_refused(self, tmp_path: Path, value):
+        profile = _profile_with(tmp_path, pgn={"length": value})
+        with pytest.raises(ValueError, match="PGN 'length' must be an integer"):
+            parse_j1939_profile(profile)
+
+    def test_a_signal_listed_as_true_is_refused(self, tmp_path: Path):
+        profile = _profile_with(tmp_path, pgn={"spns": [800009, True]})
+        with pytest.raises(ValueError, match="PGN 'spns' entries must be integers"):
+            parse_j1939_profile(profile)
+
+    @pytest.mark.parametrize("field", ["min_value", "max_value"])
+    def test_a_limit_may_be_left_out_or_empty(self, tmp_path: Path, field):
+        _, spn_db, _ = parse_j1939_profile(_profile_with(tmp_path, spn={field: None}))
+        assert getattr(spn_db[800009], field) is None
+
+    def test_a_refused_profile_is_reported_and_the_built_in_table_is_used(self, tmp_path: Path):
+        profile = _profile_with(tmp_path, spn={"offset": False})
+
+        pgn_db, spn_db, _, errors = merge_j1939_databases(PGN_DATABASE, SPN_DATABASE, [profile])
+
+        assert len(errors) == 1 and "SPN 'offset' must be a number" in errors[0]
+        assert 800009 not in spn_db and 65300 not in pgn_db

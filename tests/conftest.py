@@ -36,6 +36,7 @@ for name in (
     "DEGREE", "LIGHT_LUX", "PERCENTAGE", "SIGNAL_STRENGTH_DECIBELS_MILLIWATT",
     "EntityCategory", "UnitOfElectricPotential", "UnitOfSpeed",
     "UnitOfTemperature", "UnitOfTime", "UnitOfPressure", "UnitOfVolume",
+    "UnitOfVolumeFlowRate",
 ):
     setattr(_ha_const, name, getattr(ha_stubs, name))
 

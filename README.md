@@ -43,6 +43,8 @@ What changed in each version, and what to check when updating, is in the [releas
 - A batched message uses its newest payload, and a payload from another Senquip on the same topic is ignored with one warning in the log
 - The publish interval is measured on the Senquip's own clock. A clock that is set back is followed at once when it goes back by more than a day, and after three messages in a row when by less
 - A CAN frame list that holds something other than frames is still read: the well-formed frames and the other values are used
+- Each sensor with a unit suggests how many decimals to show: as many as its values have, and no more than a gauge for it would show. Engine speed is shown in whole rpm, a battery voltage with two decimals, engine hours with one. The state keeps the full value, and you can choose another precision in the settings of an entity
+- `Fuel Rate` has the volume flow rate device class, so its unit can be changed in the settings of the entity. A fuel rate sensor that is new follows the unit system of Home Assistant, like a pressure or a temperature: `gal/h` with US customary units
 - A Senquip value that is text is shown as text. A value that has been a number since Home Assistant started stays a number sensor and shows `Unknown` while it is text; so does a sensor with a unit, such as a voltage. Text longer than 255 characters, the most a state can hold, is cut to fit
 - If the MQTT integration is not available when Home Assistant starts, setup is tried again until it is
 - Profile overlays for CAN protocols via `custom_components/senquip/can_profiles/`
@@ -191,6 +193,8 @@ Each profile uses the generic schema:
   }
 }
 ```
+
+A number in a profile must be a JSON number: `true`, `false`, `NaN` and `Infinity` are refused. A profile that fails a check is left out, with an error in the log and in the diagnostics download.
 
 ### DM1 options
 

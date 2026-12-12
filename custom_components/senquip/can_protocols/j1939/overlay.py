@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +24,24 @@ class DM1Config:
     custom_fault_spns: dict[int, str] = field(default_factory=dict)
 
 
+def _is_integer(value: Any) -> bool:
+    """Whether a profile value is a whole number. Python takes true as one."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: Any) -> bool:
+    """Whether a profile value is a number a signal can be worked out with.
+
+    Python takes true and false as numbers, and reads NaN and Infinity from
+    a JSON file. None of them is a resolution, an offset or a limit.
+    """
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
 def _validate_pgn_data(
     pgns_data: dict[str, Any],
     profile_name: str,
@@ -40,11 +59,11 @@ def _validate_pgn_data(
                 raise ValueError("PGN 'name' must be a string")
             if not isinstance(pgn_obj["acronym"], str):
                 raise ValueError("PGN 'acronym' must be a string")
-            if not isinstance(pgn_obj["length"], int):
+            if not _is_integer(pgn_obj["length"]):
                 raise ValueError("PGN 'length' must be an integer")
             if not isinstance(pgn_obj["spns"], list):
                 raise ValueError("PGN 'spns' must be a list")
-            if not all(isinstance(spn, int) for spn in pgn_obj["spns"]):
+            if not all(_is_integer(spn) for spn in pgn_obj["spns"]):
                 raise ValueError("PGN 'spns' entries must be integers")
             parsed[pgn_num] = PGNDefinition(
                 pgn=pgn_num,
@@ -85,25 +104,25 @@ def _validate_spn_data(
                     raise ValueError(f"Missing required field '{req_field}'")
             if not isinstance(spn_obj["name"], str):
                 raise ValueError("SPN 'name' must be a string")
-            if not isinstance(spn_obj["pgn"], int):
+            if not _is_integer(spn_obj["pgn"]):
                 raise ValueError("SPN 'pgn' must be an integer")
-            if not isinstance(spn_obj["start_byte"], int):
+            if not _is_integer(spn_obj["start_byte"]):
                 raise ValueError("SPN 'start_byte' must be an integer")
-            if not isinstance(spn_obj["start_bit"], int):
+            if not _is_integer(spn_obj["start_bit"]):
                 raise ValueError("SPN 'start_bit' must be an integer")
-            if not isinstance(spn_obj["bit_length"], int):
+            if not _is_integer(spn_obj["bit_length"]):
                 raise ValueError("SPN 'bit_length' must be an integer")
-            if not isinstance(spn_obj["resolution"], (int, float)):
+            if not _is_number(spn_obj["resolution"]):
                 raise ValueError("SPN 'resolution' must be a number")
-            if not isinstance(spn_obj["offset"], (int, float)):
+            if not _is_number(spn_obj["offset"]):
                 raise ValueError("SPN 'offset' must be a number")
             if not isinstance(spn_obj["unit"], str):
                 raise ValueError("SPN 'unit' must be a string")
             min_value = spn_obj.get("min_value")
             max_value = spn_obj.get("max_value")
-            if min_value is not None and not isinstance(min_value, (int, float)):
+            if min_value is not None and not _is_number(min_value):
                 raise ValueError("SPN 'min_value' must be a number")
-            if max_value is not None and not isinstance(max_value, (int, float)):
+            if max_value is not None and not _is_number(max_value):
                 raise ValueError("SPN 'max_value' must be a number")
             states: dict[int, str] | None = None
             states_raw = spn_obj.get("states")
