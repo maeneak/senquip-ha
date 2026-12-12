@@ -506,9 +506,8 @@ class J1939CANProtocol:
 
             _, pgn, source = decoder.extract_pgn(can_id)
             pgn_def = decoder.get_pgn_info(can_id)
-            # The lines below write to this either way. It is kept, and
-            # filled in to start with, only when the frames are described
-            frame_diag: dict[str, Any] = {}
+            # The description of this frame, when the frames are described
+            frame_diag: dict[str, Any] | None = None
             if described is not None:
                 frame_diag = {
                     "protocol": self.protocol_id,
@@ -525,14 +524,16 @@ class J1939CANProtocol:
             dm53 = _dm53_report(decoder, port_id, can_id, hex_data)
             if dm53 is not None:
                 has_valid_data = True
-                frame_diag["known"] = True
-                frame_diag["dm53"] = dm53
+                if frame_diag is not None:
+                    frame_diag["known"] = True
+                    frame_diag["dm53"] = dm53
                 previous = dm53_by_source.get(source)
                 if previous is None or not previous["multi_packet"]:
                     dm53_by_source[source] = dm53
             if pgn == DM53_PGN:
-                frame_diag["pgn_name"] = "DM53 - Active Service Only DTCs"
-                frame_diag["pgn_acronym"] = "DM53"
+                if frame_diag is not None:
+                    frame_diag["pgn_name"] = "DM53 - Active Service Only DTCs"
+                    frame_diag["pgn_acronym"] = "DM53"
                 continue
 
             if pgn == DM1_PGN:
@@ -567,9 +568,10 @@ class J1939CANProtocol:
                             "mil": dm1_lamp_state(dm1.lamp_mil),
                         },
                     }
-                    frame_diag["pgn_name"] = "DM1 - Active DTCs"
-                    frame_diag["pgn_acronym"] = "DM1"
-                    frame_diag["dm1"] = report
+                    if frame_diag is not None:
+                        frame_diag["pgn_name"] = "DM1 - Active DTCs"
+                        frame_diag["pgn_acronym"] = "DM1"
+                        frame_diag["dm1"] = report
                     dm1_reports.append({"source_address": source, **report})
                     # Payload order is CAN-ID slot order, not time order. If a
                     # source sent both a single frame and a BAM this interval,
@@ -587,7 +589,6 @@ class J1939CANProtocol:
                     dtc_count = None
                 if dtc_count is not None:
                     has_valid_data = True
-                    frame_diag["known"] = True
                     report = {
                         "multi_packet": True,
                         "dtc_count": dtc_count,
@@ -597,7 +598,9 @@ class J1939CANProtocol:
                         "occurrence_count": None,
                         "lamps": None,
                     }
-                    frame_diag["dm1"] = report
+                    if frame_diag is not None:
+                        frame_diag["known"] = True
+                        frame_diag["dm1"] = report
                     dm1_reports.append({"source_address": source, **report})
                     dm1_by_source[source] = report
 
@@ -605,7 +608,7 @@ class J1939CANProtocol:
             if pgn_def is not None:
                 if any(spn_value is not None for spn_value in decoded.values()):
                     has_valid_data = True
-                if described is not None:
+                if frame_diag is not None:
                     frame_diag["pgn_name"] = pgn_def.name
                     frame_diag["pgn_acronym"] = pgn_def.acronym
                     spns: dict[str, Any] = {}

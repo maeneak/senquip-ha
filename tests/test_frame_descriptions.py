@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 
 import pytest
 
@@ -181,21 +182,79 @@ def test_a_raw_port_is_described_too():
     assert coordinator.get_dm1_reports("can1") == []
 
 
-def test_a_port_that_cannot_be_described_is_left_out(caplog):
+class _Broken:
+    """A protocol that fails to describe frames, with a frame in its error."""
+
+    protocol_id = "j1939"
+
+    def describe_frames(self, frames, _port_id, _decoder):
+        raise RuntimeError(f"no description of {frames[0]['data']}")
+
+
+def _coordinator_with_two_ports() -> SenquipDataCoordinator:
+    """can1 cannot be described, can2 can."""
     coordinator = _coordinator()
-    _send(coordinator, can1=[EEC1])
     protocol, decoder = coordinator._can_runtime["can1"]
-
-    class _Broken:
-        protocol_id = "j1939"
-
-        def describe_frames(self, _frames, _port_id, _decoder):
-            raise RuntimeError("no description")
-
+    coordinator._can_runtime["can2"] = (protocol, protocol.build_decoder([])[0])
+    _send(coordinator, can1=[EEC1, MAN_ESTOP], can2=[EEC1])
     coordinator._can_runtime["can1"] = (_Broken(), decoder)
+    return coordinator
+
+
+def test_a_port_that_cannot_be_described_says_so(caplog):
+    coordinator = _coordinator_with_two_ports()
+
     with caplog.at_level(logging.ERROR):
-        assert coordinator.describe_last_frames() == {}
+        described = coordinator.describe_last_frames()
+
+    assert described["can1"] == {
+        "protocol": "j1939",
+        "frames": [],
+        "error": "Could not describe 2 frames (RuntimeError)",
+    }
+    # The other port is described all the same
+    assert [frame["can_id"] for frame in described["can2"]["frames"]] == [EEC1["id"]]
     assert "Could not describe the CAN frames on can1" in caplog.text
+
+
+def test_a_download_shows_the_port_that_could_not_be_described():
+    coordinator = _coordinator_with_two_ports()
+    entry = ConfigEntry(data={CONF_DEVICE_ID: "DEV1"}, entry_id="entry1")
+    entry.runtime_data = coordinator
+
+    download = asyncio.run(async_get_config_entry_diagnostics(None, entry))
+
+    port = download["can_bus"]["can1"]
+    assert port["error"] == "Could not describe 2 frames (RuntimeError)"
+    assert (port["total_frames"], port["frames"]) == (0, [])
+    # The text of the error can quote a frame, so it is not in the download
+    assert EEC1["data"] not in json.dumps(download["can_bus"]["can1"])
+    assert "error" not in download["can_bus"]["can2"]
+
+
+def test_a_download_says_when_the_latest_payload_came_and_whether_it_is_current():
+    coordinator = _coordinator()
+    entry = ConfigEntry(data={CONF_DEVICE_ID: "DEV1"}, entry_id="entry1")
+    entry.runtime_data = coordinator
+
+    before = asyncio.run(async_get_config_entry_diagnostics(None, entry))
+    assert (before["online"], before["last_payload_received"]) == (False, None)
+
+    started = datetime.now(timezone.utc)
+    _send(coordinator, can1=[EEC1, MAN_ESTOP])
+    online = asyncio.run(async_get_config_entry_diagnostics(None, entry))
+    received = datetime.fromisoformat(online["last_payload_received"])
+    assert started <= received <= datetime.now(timezone.utc)
+    assert (online["online"], online["can_bus"]["can1"]["available"]) == (True, True)
+
+    # The Senquip stops sending. The frames of its last payload are still
+    # shown, and the download says that they are not current
+    coordinator._mark_device_offline()
+    offline = asyncio.run(async_get_config_entry_diagnostics(None, entry))
+    assert offline["online"] is False
+    assert offline["last_payload_received"] == online["last_payload_received"]
+    assert offline["can_bus"]["can1"]["available"] is False
+    assert offline["can_bus"]["can1"]["total_frames"] == 2
 
 
 def test_a_download_describes_the_latest_frames():

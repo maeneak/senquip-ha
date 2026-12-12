@@ -118,6 +118,8 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._publish_intervals: deque[float] = deque(maxlen=PUBLISH_INTERVAL_SAMPLES)
         self._last_payload_ts: float | None = None
         self._last_payload_received: float | None = None
+        # ...and by the clock, for a diagnostics download
+        self._last_payload_at: datetime | None = None
         self._payloads_behind = 0
         # Device IDs of other Senquips seen on this topic, each logged once
         self._foreign_device_ids: set[str] = set()
@@ -326,7 +328,9 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         For a diagnostics download, and built when one asks: describing
         every frame of every payload cost more than decoding it. A port
-        with no frame to describe is left out.
+        with no frame to describe is left out. One whose frames could not
+        be described has an ``error`` and no frames, or it would look the
+        same as a port that sent nothing.
         """
         described: dict[str, dict[str, Any]] = {}
         for port_id, frames in self._last_frames.items():
@@ -336,12 +340,23 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             protocol, decoder = runtime
             try:
                 port_frames = protocol.describe_frames(frames, port_id, decoder)
-            except Exception:  # noqa: BLE001 - the download must still be built
+            except Exception as err:  # noqa: BLE001 - the download must still be built
                 _LOGGER.exception("Could not describe the CAN frames on %s", port_id)
+                # The kind of error only: its text can quote a frame
+                described[port_id] = {
+                    "protocol": protocol.protocol_id,
+                    "frames": [],
+                    "error": f"Could not describe {len(frames)} frames ({type(err).__name__})",
+                }
                 continue
             if port_frames:
                 described[port_id] = {"protocol": protocol.protocol_id, "frames": port_frames}
         return described
+
+    @property
+    def last_payload_at(self) -> datetime | None:
+        """When the latest payload of this device arrived; None before the first."""
+        return self._last_payload_at
 
     def is_device_online(self) -> bool:
         """Return whether the device is online (receiving MQTT messages)."""
@@ -413,6 +428,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_payload_ts = ts
             self._payloads_behind = 0
         self._last_payload_received = received
+        self._last_payload_at = datetime.now(timezone.utc)
 
     def _own_payload(self, message: Any) -> dict[str, Any] | None:
         """Return this device's payload from a message, or None.
