@@ -318,6 +318,7 @@ class Store:
     def async_delay_save(self, data_func, delay=0):
         """Like HA, ``data_func`` is only called when the write happens (``flush``)."""
         self.save_calls += 1
+        self.delay = delay
         self._pending = data_func
 
     def flush(self):

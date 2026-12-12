@@ -58,6 +58,23 @@ DM1_NO_FAULT_FRAME = {"id": 0x1CFECA27, "data": "C0FF00000000FFFF"}
 ENGINE_ON_FAULT_CLEARED = {**ENGINE_ON, "ts": _NOW, "can2": [*ENGINE_ON["can2"], DM1_NO_FAULT_FRAME]}
 
 
+ENGINE_HOURS = "can.can2.j1939.spn247"
+
+
+def engine_on_at_hours(hours: float, seconds_later: float = 0.0) -> dict[str, Any]:
+    """ENGINE_ON, with the engine on CAN 2 also reporting its total hours.
+
+    SPN 247 in PGN 65253: four bytes, the least significant first, 0.05 h a count.
+    """
+    counts = round(hours / 0.05)
+    frame = {"id": 0x18FEE500, "data": counts.to_bytes(4, "little").hex().upper() + "FFFFFFFF"}
+    return {
+        **ENGINE_ON,
+        "ts": ENGINE_ON["ts"] + seconds_later,
+        "can2": [*ENGINE_ON["can2"], frame],
+    }
+
+
 def entry_data(
     selected: list[str] | None = None,
     *,

@@ -57,6 +57,20 @@ MAX_STATE_LENGTH = 255
 # once it has risen this many times without reaching it
 HELD_TOTAL_RISES = 10
 
+# The held totals are saved to .storage, so that a restart of Home Assistant
+# or a reload does not lose them. A total that counts changes with every
+# payload: they are written at most this often (seconds), which is as often
+# as Home Assistant writes its own restore states, and when the coordinator
+# stops
+HELD_TOTALS_STORE_VERSION = 1
+HELD_TOTALS_SAVE_DELAY = 900
+
+
+def held_totals_store_key(device_id: str) -> str:
+    """Return the .storage key holding one Senquip's held running totals."""
+    return f"senquip.held_totals.{device_id}"
+
+
 # Fired on the HA event bus when a DM1 fault becomes active or clears
 EVENT_DM1_FAULT = "senquip_dm1_fault"
 
