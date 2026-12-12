@@ -25,8 +25,8 @@ from support import (
 )
 
 
-async def _publish(hass: HomeAssistant, mqtt, payload) -> None:
-    mqtt.publish(TOPIC, payload)
+async def _publish(hass: HomeAssistant, mqtt, payload, topic: str = TOPIC) -> None:
+    mqtt.publish(topic, payload)
     await hass.async_block_till_done()
 
 
@@ -91,12 +91,31 @@ async def test_a_senquip_that_stops_publishing_goes_offline(
     assert errors(caplog) == []
 
 
+async def test_on_a_topic_with_a_wildcard_only_its_own_senquip_is_read(
+    hass: HomeAssistant, mqtt, caplog
+) -> None:
+    """Such a topic also delivers what the other Senquip publishes."""
+    await set_up(hass, add_entry(hass, entry_data(topic="senquip/quad/+/json")))
+
+    await _publish(hass, mqtt, {**ENGINE_ON, "deviceid": "DEMOPORT1"}, "senquip/quad/port/json")
+
+    assert state_of(hass, "connectivity", "binary_sensor").state == "off"
+    assert state_of(hass, "can.can2.j1939.spn190").state == "unavailable"
+    assert "Ignoring data from Senquip DEMOPORT1" in caplog.text
+
+    await _publish(hass, mqtt, ENGINE_ON, "senquip/quad/stbd/json")
+
+    assert state_of(hass, "connectivity", "binary_sensor").state == "on"
+    assert state_of(hass, "can.can2.j1939.spn190").state == "1845.0"
+    assert errors(caplog) == []
+
+
 async def test_a_text_value_is_shown_as_text(hass: HomeAssistant, mqtt, caplog) -> None:
     """Home Assistant refuses text from a sensor that has a state class."""
     data = entry_data(["internal.main.vin", "internal.main.note"], ports=("internal",))
     await set_up(hass, add_entry(hass, data))
 
-    await _publish(hass, mqtt, {"deviceid": DEVICE, "ts": 1796945324.7, "vin": 28.1, "note": "bilge high"})
+    await _publish(hass, mqtt, {**ENGINE_OFF, "vin": 28.1, "note": "bilge high"})
 
     note = state_of(hass, "internal.main.note")
     assert note.state == "bilge high"

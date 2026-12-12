@@ -37,6 +37,7 @@ from homeassistant import bootstrap, config_entries, loader  # noqa: E402
 from homeassistant.components import mqtt as ha_mqtt  # noqa: E402
 from homeassistant.components.mqtt.models import ReceiveMessage  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
+from paho.mqtt.client import topic_matches_sub  # noqa: E402
 
 
 def storage_file(config_dir: Path, key: str, data: Any) -> Path:
@@ -61,6 +62,10 @@ async def hass(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[
     for key, data in (marker.args[0] if marker else {}).items():
         storage_file(tmp_path, key, data)
     hass = HomeAssistant(str(tmp_path))
+    # As Home Assistant's own test fixture does. Without it the core installs
+    # what the MQTT integration requires with pip, in every test, into the
+    # environment the tests run in
+    hass.config.skip_pip = True
     loader.async_setup(hass)
     hass.config_entries = config_entries.ConfigEntries(hass, {})
     assert await bootstrap.async_load_base_functionality(hass) is not False
@@ -81,7 +86,8 @@ class FakeMqtt:
     """Stands in for the MQTT integration's client.
 
     ``available`` is the answer to "is there a client". ``publish`` hands a
-    message to everything subscribed to its topic, as the broker would.
+    message to every subscription its topic matches, wildcards included, as
+    the broker would.
     """
 
     def __init__(self) -> None:
@@ -100,13 +106,17 @@ class FakeMqtt:
         return lambda: self.subscriptions[topic].remove(msg_callback)
 
     def subscribed(self, topic: str) -> int:
+        """How many subscriptions were made with exactly this topic."""
         return len(self.subscriptions.get(topic, []))
 
     def publish(self, topic: str, payload: Any) -> None:
         text = payload if isinstance(payload, str) else json.dumps(payload)
-        message = ReceiveMessage(topic, text, 0, False, topic, time.time())
-        for msg_callback in list(self.subscriptions.get(topic, [])):
-            msg_callback(message)
+        for subscribed_topic, callbacks in list(self.subscriptions.items()):
+            if not topic_matches_sub(subscribed_topic, topic):
+                continue
+            message = ReceiveMessage(topic, text, 0, False, subscribed_topic, time.time())
+            for msg_callback in list(callbacks):
+                msg_callback(message)
 
 
 @pytest.fixture

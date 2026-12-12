@@ -2,5 +2,7 @@
 # run in. Install the Home Assistant version to test with next to these
 pytest
 pytest-asyncio
-# The MQTT integration, which the integration imports, needs its client library
+# The MQTT integration, which the integration imports, imports its client
+# library. Any version will do: the tests replace the transport, and they tell
+# the core not to install requirements itself
 paho-mqtt

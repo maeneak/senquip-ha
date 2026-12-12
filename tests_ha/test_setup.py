@@ -129,7 +129,10 @@ async def test_setup_is_tried_again_while_mqtt_is_not_available(hass: HomeAssist
 
 
 async def test_a_refused_subscription_fails_the_setup(hass: HomeAssistant, mqtt, monkeypatch) -> None:
-    async def refuse(*args, **kwargs):
+    refused: list[str] = []
+
+    async def refuse(hass, topic, *args, **kwargs):
+        refused.append(topic)
         raise HomeAssistantError("the broker refused the subscription")
 
     entry = add_entry(hass)
@@ -137,9 +140,18 @@ async def test_a_refused_subscription_fails_the_setup(hass: HomeAssistant, mqtt,
         patched.setattr("homeassistant.components.mqtt.async_subscribe", refuse)
         assert await set_up(hass, entry) is False
 
+    assert refused == [TOPIC]
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert not hasattr(entry, "runtime_data")
-    assert mqtt.subscribed(TOPIC) == 0
+    assert _unique_ids(hass, entry) == []
+
+    # Once the subscription is accepted, a reload sets the entry up
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert mqtt.subscribed(TOPIC) == 1
+    assert _unique_ids(hass, entry) == ALL_UNIQUE_IDS
 
 
 async def test_a_platform_that_cannot_be_loaded_leaves_nothing_running(

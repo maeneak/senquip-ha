@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import MappingProxyType
 from typing import Any
 
@@ -10,6 +11,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.senquip.const import (
+    CONFIG_ENTRY_MINOR_VERSION,
+    CONFIG_ENTRY_VERSION,
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
     CONF_MQTT_TOPIC,
@@ -34,24 +37,29 @@ SELECTED = [
     "can.can2.j1939.dm1.active_fault",
 ]
 
+# The integration takes a payload's own time only while that is recent, so
+# the payloads are dated now, a few seconds apart, and not on a fixed day
+_NOW = round(time.time(), 1)
+
 EEC1_1845_RPM = "F07D82A83900F482"
 ENGINE_ON = {
     "deviceid": DEVICE,
-    "ts": 1796945324.7,
+    "ts": _NOW - 10.3,
     "vin": 28.1,
     "can1": [{"id": 0x0CF00400, "data": "F07D82DC2E00F482"}],
     "can2": [{"id": 0x0CF00400, "data": EEC1_1845_RPM}],
 }
-ENGINE_OFF = {"deviceid": DEVICE, "ts": 1796945330.0, "vin": 27.9}
+ENGINE_OFF = {"deviceid": DEVICE, "ts": _NOW - 5.0, "vin": 27.9}
 # The engine control unit on CAN 2 reports one active fault: SPN 520198, FMI 2
 DM1_FAULT_FRAME = {"id": 0x1CFECA27, "data": "C1FF06F0E201FFFF"}
-ENGINE_ON_WITH_FAULT = {**ENGINE_ON, "ts": 1796945335.0, "can2": [*ENGINE_ON["can2"], DM1_FAULT_FRAME]}
+ENGINE_ON_WITH_FAULT = {**ENGINE_ON, "ts": _NOW, "can2": [*ENGINE_ON["can2"], DM1_FAULT_FRAME]}
 
 
 def entry_data(
     selected: list[str] | None = None,
     *,
     device_id: str = DEVICE,
+    topic: str = TOPIC,
     ports: tuple[str, ...] = ("internal", "can1", "can2"),
 ) -> dict[str, Any]:
     port_configs = serialize_port_configs(build_default_port_configs(dict.fromkeys(ports, True)))
@@ -60,7 +68,7 @@ def entry_data(
     return {
         CONF_DEVICE_ID: device_id,
         CONF_DEVICE_NAME: NAME,
-        CONF_MQTT_TOPIC: TOPIC,
+        CONF_MQTT_TOPIC: topic,
         CONF_SELECTED_SIGNALS: list(SELECTED if selected is None else selected),
         CONF_PORT_CONFIGS: port_configs,
     }
@@ -71,9 +79,13 @@ def add_entry(
     data: dict[str, Any] | None = None,
     *,
     entry_id: str = "senquiptest",
-    minor_version: int = 2,
+    minor_version: int = CONFIG_ENTRY_MINOR_VERSION,
 ) -> ConfigEntry:
-    """Put an entry in Home Assistant without setting it up."""
+    """Put an entry in Home Assistant without setting it up.
+
+    It is of the version the integration writes now, unless a test of the
+    migration asks for an older one.
+    """
     data = entry_data() if data is None else data
     entry = ConfigEntry(
         data=data,
@@ -86,7 +98,7 @@ def add_entry(
         subentries_data=None,
         title=NAME,
         unique_id=data.get(CONF_DEVICE_ID),
-        version=1,
+        version=CONFIG_ENTRY_VERSION,
     )
     hass.config_entries._entries[entry.entry_id] = entry  # noqa: SLF001 - as Home Assistant's own tests do
     return entry

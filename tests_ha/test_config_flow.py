@@ -88,13 +88,18 @@ async def test_a_senquip_that_is_already_set_up_is_not_added_again(hass: HomeAss
 
 
 async def test_without_mqtt_the_flow_says_so_and_can_be_tried_again(hass: HomeAssistant, mqtt) -> None:
-    """This froze Home Assistant before 0.12.0: the flow retried without end."""
+    """This froze Home Assistant before 0.12.0: the flow retried without end.
+
+    It never gave the event loop a turn, so no timeout in the test could end
+    it. ``FakeMqtt`` does: it raises once it is asked for the client too often.
+    """
     mqtt.available = False
 
-    result = await asyncio.wait_for(_start_discovery(hass, mqtt, None), timeout=5)
+    result = await _start_discovery(hass, mqtt, None)
 
     assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "discovery_failed")
     assert result["errors"] == {"base": "mqtt_unavailable"}
+    assert mqtt.client_checks == 1
 
     # The MQTT integration is set up, and the user presses Submit again
     mqtt.available = True
