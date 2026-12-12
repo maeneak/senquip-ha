@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
@@ -225,7 +225,8 @@ class SensorMeta:
     # value, and the user can choose another number for an entity. Without
     # one Home Assistant goes by the device class, which shows a voltage
     # without decimals and a pressure in kPa with two. Only for a sensor
-    # with a unit: a precision makes Home Assistant refuse text
+    # with a unit or a measuring device class, which always gives a number:
+    # a precision makes Home Assistant refuse text
     suggested_display_precision: int | None = None
 
 
@@ -410,7 +411,12 @@ SPN_MAX_DECIMALS = 2
 
 def _decimals(number: float) -> int:
     """Return how many decimals a number is written with (0.05: two; 4: none)."""
-    exponent = Decimal(str(number)).normalize().as_tuple().exponent
+    try:
+        exponent = Decimal(str(number)).normalize().as_tuple().exponent
+    except InvalidOperation:
+        # Not a number. A profile is checked when it is read, so this is a
+        # table written in code; it must not take the sensors down
+        return 0
     return max(0, -exponent) if isinstance(exponent, int) else 0
 
 

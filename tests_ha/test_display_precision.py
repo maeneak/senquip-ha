@@ -8,6 +8,7 @@ class of an entity that already exists.
 
 from __future__ import annotations
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -155,10 +156,13 @@ async def test_a_new_fuel_rate_sensor_follows_the_unit_system(hass: HomeAssistan
 
     fuel = state_of(hass, FUEL_RATE)
     assert fuel.attributes["unit_of_measurement"] == "gal/h"
-    assert round(float(fuel.state), 2) == 11.98
+    # The state is the full value in the new unit, as it is for a pressure
+    # with or without a precision: Home Assistant rounds what it shows
+    assert float(fuel.state) == pytest.approx(45.35 / 3.785411784, rel=1e-9)
     oil = state_of(hass, "can.can1.j1939.spn100")
     assert oil.attributes["unit_of_measurement"] == "psi"
-    assert round(float(oil.state), 1) == 67.3
+    # Home Assistant takes a psi as 6894.757 Pa
+    assert float(oil.state) == pytest.approx(464 / 6.894757, rel=1e-9)
     # The decimals stay: a gallon is under four litres, a psi under seven kPa
     assert _options(hass, FUEL_RATE) == {"suggested_display_precision": 1}
     assert _options(hass, "can.can1.j1939.spn100") == {"suggested_display_precision": 0}

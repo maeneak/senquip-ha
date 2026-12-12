@@ -99,6 +99,7 @@ J1939 overlay validation rules:
 - PGN references must point to defined SPNs in that profile section.
 - SPN `pgn` references must point to defined PGNs in that profile section.
 - Validation is per profile section, not across merged output.
+- A number must be a JSON number. `true` and `false` are refused (Python takes them as 1 and 0), and so are `NaN` and `Infinity` for a resolution, an offset or a limit. A profile that fails a check is not merged, and its error is reported.
 
 ## DM1/DTC
 

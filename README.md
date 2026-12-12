@@ -194,6 +194,8 @@ Each profile uses the generic schema:
 }
 ```
 
+A number in a profile must be a JSON number: `true`, `false`, `NaN` and `Infinity` are refused. A profile that fails a check is left out, with an error in the log and in the diagnostics download.
+
 ### DM1 options
 
 The optional `dm1` section configures manufacturer-specific DM1 decoding:

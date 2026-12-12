@@ -110,6 +110,14 @@ def test_an_odd_resolution_or_offset_gives_a_number_within_the_limit(odd):
         assert 0 <= spn_display_precision(1, odd, unit) <= most
 
 
+@pytest.mark.parametrize("not_a_number", [True, False, None, "0.05", "abc", [0.05]])
+def test_what_is_not_a_number_does_not_break_the_sensor(not_a_number):
+    """A profile is checked when it is read; a table in code is not."""
+    assert spn_display_precision(not_a_number, 0, "kPa") in (0, 2)
+    assert spn_display_precision(0.5, not_a_number, "kPa") in (1, 2)
+    assert spn_display_precision(True, False, "kPa") == 0
+
+
 def test_the_limits_are_for_units_the_tables_use():
     units = {definition.unit for definition in _decoder()._spn_db.values()}
     assert set(SPN_UNIT_MAX_DECIMALS) <= units
@@ -145,9 +153,10 @@ def test_what_a_signal_shows(spn, name, decimals):
     assert meta.suggested_display_precision == decimals
 
 
-def test_every_number_signal_has_a_precision_and_no_list_signal_has_one():
+def test_every_signal_with_a_unit_has_a_precision_and_no_other_has_one():
+    """Only a sensor that always gives a number may have one."""
     decoder = _decoder()
-    numbers = lists = 0
+    with_unit = without = lists = 0
     for spn, definition in decoder._spn_db.items():
         if not decoder.is_spn_decoded(spn):
             continue
@@ -156,12 +165,23 @@ def test_every_number_signal_has_a_precision_and_no_list_signal_has_one():
             lists += 1
             assert meta.device_class is SensorDeviceClass.ENUM
             assert meta.suggested_display_precision is None, definition.name
+        elif meta.unit is None and meta.device_class is None:
+            without += 1
+            assert meta.suggested_display_precision is None, definition.name
         else:
-            numbers += 1
+            with_unit += 1
             assert meta.suggested_display_precision == spn_display_precision(
                 definition.resolution, definition.offset, definition.unit
             ), definition.name
-    assert numbers > 70 and lists > 3
+    assert with_unit > 60 and without > 5 and lists > 3
+
+
+@pytest.mark.parametrize("spn", [899, 963, 964, 1483])
+def test_a_number_signal_without_a_unit_has_no_precision(spn):
+    """A torque mode, a month, a year, an address: shown as they arrive."""
+    meta = _meta(spn)
+    assert (meta.unit, meta.device_class) == (None, None)
+    assert meta.suggested_display_precision is None
 
 
 def test_a_signal_of_a_profile_goes_by_the_same_rule():

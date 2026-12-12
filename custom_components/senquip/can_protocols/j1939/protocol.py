@@ -697,14 +697,19 @@ class J1939CANProtocol:
                     SensorStateClass.MEASUREMENT,
                 )
             state_class = SPN_STATE_CLASS_OVERRIDES.get(spn_num, state_class)
+            precision = None
+            if unit is not None or device_class is not None:
+                # Not for a signal without a unit: its sensor may show text,
+                # which Home Assistant refuses from one with a precision
+                precision = spn_display_precision(
+                    spn_def.resolution, spn_def.offset, spn_def.unit
+                )
             return SensorMeta(
                 name=name,
                 device_class=device_class,
                 state_class=state_class,
                 unit=unit,
-                suggested_display_precision=spn_display_precision(
-                    spn_def.resolution, spn_def.offset, spn_def.unit
-                ),
+                suggested_display_precision=precision,
             )
 
         if ".raw." in signal_key:
