@@ -28,6 +28,23 @@ class SPNDefinition:
     states: dict[int, str] | None = None
 
 
+# Signals that an engine sends with a value but that few want as an entity.
+# The signal list of the flows offers them without a tick; every other
+# signal that has a value is ticked when a port is set up
+NOT_RECOMMENDED_SPNS: frozenset[int] = frozenset(
+    {
+        # The clock of the control unit
+        959, 960, 961, 962, 963, 964,
+        # Driver's switches and cruise control
+        29, 70, 86, 595, 596, 597, 598,
+        # How the engine is being controlled, in more detail than its load
+        512, 899, 974, 1483, 2432, 2970,
+        # A second count of use, beside the hours
+        249,
+    }
+)
+
+
 @dataclass(frozen=True, slots=True)
 class PGNDefinition:
     """Definition of a J1939 Parameter Group Number."""

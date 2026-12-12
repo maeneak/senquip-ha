@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..const import SensorMeta
-from .base import PortDecode, ProtocolDiscoveredSignal
+from .base import SIGNAL_KIND_FRAME, PortDecode, ProtocolDiscoveredSignal
 
 
 def _extract_pgn(can_id: int) -> tuple[int, int, int]:
@@ -134,6 +134,11 @@ class RawCANProtocol:
         """Raw frames are not interpreted, so no engine speed is known."""
         del frames, decoder
         return None
+
+    def signal_kind(self, signal_key: str, decoder: Any) -> str:
+        """Every signal is a frame as it came: that is this protocol's output."""
+        del signal_key, decoder
+        return SIGNAL_KIND_FRAME
 
     def is_signal_decodable(self, signal_key: str, decoder: Any) -> bool:
         """Raw protocols produce a value for any raw key of their own protocol."""

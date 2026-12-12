@@ -41,6 +41,7 @@ from custom_components.senquip.const import (
 from custom_components.senquip.diagnostics import REDACTED, async_get_config_entry_diagnostics
 from custom_components.senquip.sensor import SenquipDM1FaultHistorySensor
 from tests.ha_stubs import DEVICE_REGISTRY, ConfigEntry, Store, start_options_flow
+from tests.signal_form import unplaced_input
 
 DEVICE = "DEMOSTBD1"
 NAME = "Starboard Senquip"
@@ -338,7 +339,7 @@ def _add(flow: SenquipConfigFlow, **typed) -> dict:
     form = asyncio.run(flow.async_step_configure_ports())
     user_input = {**_as_shown(form), **typed}
     asyncio.run(flow.async_step_configure_ports(user_input))
-    return asyncio.run(flow.async_step_select_signals({"selected_signals": ["internal.main.vin"]}))
+    return asyncio.run(flow.async_step_select_signals(unplaced_input(["internal.main.vin"])))
 
 
 def test_setup_saves_the_names_that_were_typed():
@@ -370,7 +371,7 @@ def test_setup_with_an_emptied_name_field_gives_the_port_no_name(emptied):
     else:
         user_input["name_can1"] = emptied
     asyncio.run(flow.async_step_configure_ports(user_input))
-    result = asyncio.run(flow.async_step_select_signals({"selected_signals": []}))
+    result = asyncio.run(flow.async_step_select_signals(unplaced_input([])))
 
     assert "name" not in result["data"][CONF_PORT_CONFIGS]["can1"]
     assert result["data"][CONF_PORT_CONFIGS]["can2"]["name"] == "Starboard Senquip CAN 2"
@@ -411,7 +412,7 @@ def _reconfigure(flow: SenquipOptionsFlow, payload: dict = BOTH_PORTS, **typed) 
     _discover(flow, payload)
     form = asyncio.run(flow.async_step_configure_ports())
     asyncio.run(flow.async_step_configure_ports({**_as_shown(form), **typed}))
-    asyncio.run(flow.async_step_select_signals({"selected_signals": list(SELECTED)}))
+    asyncio.run(flow.async_step_select_signals(unplaced_input(list(SELECTED))))
     assert flow.hass.reloaded == "stbd"
     return deserialize_port_configs(flow.hass.saved[CONF_PORT_CONFIGS])
 
@@ -460,7 +461,7 @@ def test_configure_with_an_emptied_field_takes_the_name_away():
     user_input = _as_shown(form)
     del user_input["name_can2"]
     asyncio.run(flow.async_step_configure_ports(user_input))
-    asyncio.run(flow.async_step_select_signals({"selected_signals": list(SELECTED)}))
+    asyncio.run(flow.async_step_select_signals(unplaced_input(list(SELECTED))))
 
     saved = flow.hass.saved[CONF_PORT_CONFIGS]
     assert "name" not in saved["can2"]
@@ -574,7 +575,7 @@ def test_a_port_that_is_only_offered_gains_no_name():
     assert _suggested(form)["name_can2"] == "Starboard Senquip CAN 2"
 
     asyncio.run(flow.async_step_configure_ports(_as_shown(form)))  # enable_can2 stays off
-    asyncio.run(flow.async_step_select_signals({"selected_signals": list(SELECTED)}))
+    asyncio.run(flow.async_step_select_signals(unplaced_input(list(SELECTED))))
 
     assert flow.hass.saved[CONF_PORT_CONFIGS] == serialize_port_configs(configs)
 

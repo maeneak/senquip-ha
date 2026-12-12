@@ -14,7 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.senquip.const import CONF_PORT_CONFIGS, CONF_SELECTED_SIGNALS, DOMAIN
-from support import DEVICE, ENGINE_ON, NAME, SELECTED, TOPIC, add_entry, entry_data, errors, set_up, state_of
+from support import DEVICE, ENGINE_ON, NAME, SELECTED, TOPIC, add_entry, entry_data, errors, set_up, signal_input, state_of
 from test_config_flow import _configure, _follow, _start_discovery
 
 ENGINE_SPEED = "can.can2.j1939.spn190"
@@ -68,7 +68,7 @@ async def test_adding_a_senquip_names_the_device_of_each_port(hass: HomeAssistan
     result = await _follow(flow, result, {**_as_shown(result), "name_can2": "Main engine"})
     assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "select_signals")
     chosen = ["internal.main.vin", "can.can1.j1939.spn190", ENGINE_SPEED]
-    result = await _follow(flow, result, {"selected_signals": chosen})
+    result = await _follow(flow, result, signal_input(result, chosen))
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
@@ -103,7 +103,7 @@ async def test_an_entry_without_port_names_keeps_its_device_names(hass: HomeAssi
     assert _suggested(result) == {}
     options = hass.config_entries.options
     result = await _follow(options, result, _as_shown(result))
-    result = await _follow(options, result, {"selected_signals": list(SELECTED)})
+    result = await _follow(options, result, signal_input(result, list(SELECTED)))
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -123,7 +123,7 @@ async def test_configure_renames_the_device_and_keeps_the_entity_ids(hass: HomeA
     result = await _configure(hass, mqtt, entry, ENGINE_ON)
     options = hass.config_entries.options
     result = await _follow(options, result, {**_as_shown(result), "name_can2": "  Main engine "})
-    result = await _follow(options, result, {"selected_signals": list(entry.data[CONF_SELECTED_SIGNALS])})
+    result = await _follow(options, result, signal_input(result, list(entry.data[CONF_SELECTED_SIGNALS])))
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
@@ -155,7 +155,7 @@ async def test_a_device_renamed_in_home_assistant_keeps_that_name(hass: HomeAssi
     result = await _configure(hass, mqtt, entry, ENGINE_ON)
     options = hass.config_entries.options
     result = await _follow(options, result, {**_as_shown(result), "name_can2": "Engine"})
-    result = await _follow(options, result, {"selected_signals": list(SELECTED)})
+    result = await _follow(options, result, signal_input(result, list(SELECTED)))
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
@@ -178,7 +178,7 @@ async def test_a_port_that_is_switched_off_and_on_again_is_not_renamed(hass: Hom
     assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "configure_ports")
     result = await _follow(options, result, {**_as_shown(result), "keep_can2": False})
     kept = [key for key in SELECTED if ".can2." not in key]
-    result = await _follow(options, result, {"selected_signals": kept})
+    result = await _follow(options, result, signal_input(result, kept))
     await hass.async_block_till_done()
     assert entry.data[CONF_PORT_CONFIGS]["can2"]["active"] is False
     assert _device_names(hass)[f"{DEVICE}_can2"] == NAME
@@ -187,7 +187,7 @@ async def test_a_port_that_is_switched_off_and_on_again_is_not_renamed(hass: Hom
     result = await _configure(hass, mqtt, entry, ENGINE_ON)
     assert _suggested(result) == {}
     result = await _follow(options, result, _as_shown(result))
-    result = await _follow(options, result, {"selected_signals": list(SELECTED)})
+    result = await _follow(options, result, signal_input(result, list(SELECTED)))
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -214,7 +214,7 @@ async def test_one_name_for_two_ports_is_refused_and_the_form_keeps_what_was_typ
 
     result = await _follow(flow, result, {**typed, "name_can2": "Generator"})
     assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "select_signals")
-    result = await _follow(flow, result, {"selected_signals": ["internal.main.vin"]})
+    result = await _follow(flow, result, signal_input(result, ["internal.main.vin"]))
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert _device_names(hass) == {

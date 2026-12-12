@@ -42,6 +42,7 @@ from custom_components.senquip.const import (
 from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.diagnostics import _can_frame_history
 from tests.ha_stubs import ConfigEntry, Store, _MQTTModels
+from tests.signal_form import offered, signal_input
 from tests.test_options_flow_absent_ports import (
     CAN1_AND_INTERNAL,
     EEC1,
@@ -318,7 +319,7 @@ def _submit_ports(flow, form: dict, **overrides) -> dict:
 
 def _save_defaults(flow, form: dict) -> dict:
     defaults, _ = _schema_defaults_and_options(form)
-    asyncio.run(flow.async_step_select_signals({"selected_signals": defaults}))
+    asyncio.run(flow.async_step_select_signals(signal_input(form, defaults)))
     return flow.hass.saved
 
 
@@ -374,15 +375,9 @@ class TestOptionsFlowWithHistory:
         flow = _flow()
         _with_history(flow, _catalogue({"can2": [EEC1, GEARBOX_NEUTRAL]}, THREE_DAYS_AGO))
         form = _submit_ports(flow, _ports_form(flow, PAYLOAD_CAN2_OFF), profiles_can2=[])
-        schema = form["data_schema"]
-        raw_section = schema["unrecognised"].schema
-        raw_labels = {
-            opt["value"]: opt["label"]
-            for opt in raw_section["raw_signals"].config.options
-        }
+        raw_labels = offered(form, "can2_raw", "raw_signals")
         assert "last seen" in raw_labels["can.can2.j1939.raw.65308"]
-        main_keys = {opt["value"] for opt in schema["selected_signals"].config.options}
-        assert MAN_ONLY_SPN not in main_keys
+        assert MAN_ONLY_SPN not in offered(form)
 
 
 class TestPortKnownOnlyFromHistory:
@@ -415,10 +410,17 @@ class TestPortKnownOnlyFromHistory:
         signals = _submit_ports(flow, _ports_form(flow, PAYLOAD_CAN2_OFF), enable_can2=True)
         defaults, labels = _schema_defaults_and_options(signals)
         assert "last seen" in labels["can.can2.j1939.spn190"]
-        assert "can.can2.j1939.spn190" not in defaults  # new signals are not ticked
+        # Switched on by the user in this run: set up like a new port, with
+        # the recommended signals of its recorded frames ticked
+        new = set(defaults) - set(CAN1_AND_INTERNAL)
+        assert {"can.can2.j1939.spn190", "can.can2.j1939.spn110"} <= new
+        assert new and all(key.startswith("can.can2.") for key in new)
+        # ET1 gives the oil temperature as not available
+        assert "can.can2.j1939.spn175" in labels and "can.can2.j1939.spn175" not in new
         saved = _save_defaults(flow, signals)
         can2 = deserialize_port_configs(saved["port_configs"])["can2"]
         assert can2.active is True and can2.profiles == (MAN,)
+        assert set(saved["selected_signals"]) == set(defaults)
 
     def test_live_port_needs_no_enable_toggle(self):
         flow = self._inactive_can2_flow()

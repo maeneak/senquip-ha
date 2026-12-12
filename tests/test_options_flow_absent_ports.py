@@ -16,7 +16,7 @@ from custom_components.senquip.can_protocols.registry import get_can_protocol
 from custom_components.senquip.config_flow import (
     SenquipOptionsFlow,
     _merge_detected_ports,
-    _retained_signal_options,
+    _retained_signals,
 )
 from custom_components.senquip.const import (
     PortConfig,
@@ -25,6 +25,7 @@ from custom_components.senquip.const import (
     serialize_port_configs,
 )
 from tests.ha_stubs import start_options_flow
+from tests.signal_form import offered, place_of, ticked, unplaced_input
 
 MAN = "man_d2862.json"
 # SPN 800005 (MAN gearbox status) is only defined by the MAN profile
@@ -108,15 +109,12 @@ def _run_to_signals(flow: SenquipOptionsFlow, payload: dict, **overrides) -> dic
 
 
 def _schema_defaults_and_options(form: dict) -> tuple[list[str], dict[str, str]]:
-    schema = form["data_schema"]
-    (marker,) = schema.keys()
-    selector = schema[marker]
-    labels = {opt["value"]: opt["label"] for opt in selector.config.options}
-    return marker.default, labels
+    """The ticked signals and the label of every signal, of all the form's lists."""
+    return ticked(form), offered(form)
 
 
 def _save(flow: SenquipOptionsFlow, selected: list[str]) -> tuple[list[str], PortConfig]:
-    asyncio.run(flow.async_step_select_signals({"selected_signals": selected}))
+    asyncio.run(flow.async_step_select_signals(unplaced_input(selected)))
     saved = flow.hass.saved
     return saved["selected_signals"], deserialize_port_configs(saved["port_configs"])["can2"]
 
@@ -168,7 +166,7 @@ def test_engine_off_reconfigure_keeps_can2_signals():
     defaults, labels = _schema_defaults_and_options(form)
     for key in CAN2_SIGNALS:
         assert key in defaults
-        assert labels[key].startswith("CAN2: ")
+        assert place_of(form, key)[0] == "can2"
         assert labels[key].endswith("(not reporting now)")
     assert "Engine Speed" in labels["can.can2.j1939.spn190"]
     assert "DM1 Red Stop" in labels["can.can2.j1939.dm1.red_stop"]
@@ -252,17 +250,16 @@ def test_no_notes_when_every_port_and_signal_reports():
 
 
 def test_retained_options_cover_internal_and_event_keys_once():
-    options = _retained_signal_options(
+    retained = _retained_signals(
         ["internal.main.vin", "internal.main.custom_x", "event.main.last", "internal.main.vsys"],
         {"internal.main.vsys"},
         _port_configs(),
         {},
     )
-    labels = {opt["value"]: opt["label"] for opt in options}
-    assert labels == {
-        "internal.main.vin": "Internal: Input Voltage (not reporting now)",
-        "internal.main.custom_x": "Internal: Custom X (not reporting now)",
-        "event.main.last": "Events: Last Event (not reporting now)",
+    assert {signal.key: (signal.name, signal.kind) for signal in retained} == {
+        "internal.main.vin": ("Input Voltage", ""),
+        "internal.main.custom_x": ("Custom X", ""),
+        "event.main.last": ("Last Event", ""),
     }
 
 
@@ -270,13 +267,15 @@ def test_retained_options_drop_can_keys_for_inactive_port_or_changed_protocol():
     configs = _port_configs()
     configs["can1"] = PortConfig(family="can", active=False, protocol="j1939", profiles=())
     configs["can2"] = PortConfig(family="can", active=True, protocol="nmea2000", profiles=())
-    options = _retained_signal_options(
+    retained = _retained_signals(
         ["can.can1.j1939.spn190", "can.can2.j1939.spn190", "can.can2.nmea2000.raw.130306"],
         set(),
         configs,
         {},
     )
-    assert [opt["value"] for opt in options] == ["can.can2.nmea2000.raw.130306"]
+    assert [(signal.key, signal.kind) for signal in retained] == [
+        ("can.can2.nmea2000.raw.130306", "frames")
+    ]
 
 
 def test_j1939_is_signal_decodable_follows_profiles():
