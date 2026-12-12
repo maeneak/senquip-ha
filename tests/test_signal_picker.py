@@ -463,7 +463,8 @@ def _flow_with_can2_off(selected: list[str]):
     configs = deserialize_port_configs(flow.config_entry.data["port_configs"])
     configs["can2"] = PortConfig(family="can", active=False, protocol="j1939", profiles=(MAN,))
     flow.config_entry.data["port_configs"] = serialize_port_configs(configs)
-    flow._port_configs = configs
+    # The flow starts with the entry as it is now
+    flow._read_entry()
     return flow
 
 
@@ -504,7 +505,7 @@ def test_a_port_saved_without_a_protocol_is_not_a_new_port():
     flow = _flow(selected=selected)
     saved = flow.config_entry.data["port_configs"]
     saved["can1"]["protocol"] = None
-    flow._port_configs = deserialize_port_configs(saved)
+    flow._read_entry()
     assert flow._port_configs["can1"].protocol is None
 
     form = _run_to_signals(flow, PAYLOAD_CAN2_ON)

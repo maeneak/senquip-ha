@@ -117,7 +117,7 @@ Needs Home Assistant 2026.11 or newer.
 2. Add `Senquip Telemetry`.
 3. Enter:
    - Device name
-   - MQTT topic (example: `senquip/DEMOSTBD1/data`)
+   - MQTT topic (example: `senquip/DEMOSTBD1/data`). A topic that Home Assistant cannot subscribe to is refused
 4. Wait for discovery message.
 5. In `Configure Ports`:
    - Name each active CAN port after what is connected to it, for example `Main engine` or `Generator`. The port's device is called this, and its entities are named after it. Setup suggests the device name followed by `CAN 1` or `CAN 2`. A port whose name is left empty gets the Senquip's device name. Two ports cannot have the same name.
@@ -136,6 +136,14 @@ When setup cannot read the Senquip, it says why: the Senquip is already set up, 
 
 A CAN port only appears in the payload while something on that bus is transmitting. Set the device up with the engine ECUs powered (key on), or a powered-off port is not offered. If they are off, finish the setup without CAN: once an engine has run, `Configure` offers its port and signals from the recorded frames, even with the engine off again (see [Recorded CAN frames](#recorded-can-frames)).
 
+### Changing the name or the topic
+
+Use `Reconfigure` in the menu of the integration entry to change what the Senquip is called, or the MQTT topic it publishes to. Ports and signals are changed with `Configure` (see [Changing signals later](#changing-signals-later)).
+
+- The entities keep their IDs, their history and their statistics: they go by the Senquip's device ID, which does not change
+- A new name renames the Senquip's device, and the entry unless you gave the entry a title of your own. A CAN port without a name follows, and so does a port that is still called what setup suggested (`<old name> CAN 1`). A port that you named keeps its name, and a device that you renamed in Home Assistant keeps that name
+- A new topic is subscribed to at once. It is checked as Home Assistant checks any topic it subscribes to: it is not empty, a `+` stands for one whole level, and a `#` for the rest, at the end. It is not checked that the Senquip publishes there: until it does, its sensors are unavailable
+
 ### Changing signals later
 
 Use `Configure` on the integration entry to rediscover the device, name or rename a CAN port, change CAN protocols or profiles, and add or remove signals. Discovery samples one payload, so a port or signal can be missing from it, for example when an engine ECU is powered off or a fault frame is not being sent at that moment. What is already set up is therefore kept unless you change it:
@@ -145,6 +153,7 @@ Use `Configure` on the integration entry to rediscover the device, name or renam
 - To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and its signals are switched off; their entities become unavailable and can be deleted from the entity settings. The protocol and profiles are remembered, and the port is picked up again if it reports in a later `Configure`
 - `Select Signals` opens with the signals you have ticked, and nothing else on a port that was already set up. A CAN port that is switched on in that `Configure`, or given another protocol, opens like at setup, with its recommended signals ticked
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
+- A `Configure` form saves nothing, and says so, when the ports or signals of the Senquip were changed somewhere else while it was open: by `Reconfigure` renaming a port, or by a second `Configure`. Open `Configure` again
 - A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can be selected from recorded frames, or in a later `Configure` with the ECU on
 
 ### Recorded CAN frames

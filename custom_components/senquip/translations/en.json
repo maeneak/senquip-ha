@@ -14,6 +14,18 @@
                     "mqtt_topic": "The MQTT topic this device publishes telemetry to"
                 }
             },
+            "reconfigure": {
+                "title": "Name and MQTT topic",
+                "description": "Change what Senquip **{device_id}** is called, or the MQTT topic it publishes to. Its entities keep their IDs and their history.\n\nPorts and signals are changed with **Configure**.",
+                "data": {
+                    "device_name": "Device Name",
+                    "mqtt_topic": "MQTT Topic"
+                },
+                "data_description": {
+                    "device_name": "The Senquip's device is called this. A CAN port that is still called what setup suggested, this name and the port, follows it.",
+                    "mqtt_topic": "The MQTT topic this device publishes telemetry to"
+                }
+            },
             "discover": {
                 "title": "Discovering Sensors"
             },
@@ -93,7 +105,8 @@
             "discovering": "Waiting for data from the device..."
         },
         "error": {
-            "invalid_topic": "Invalid MQTT topic",
+            "invalid_topic": "Home Assistant cannot subscribe to this topic. It must not be empty; a + stands for one whole level, and a # for the rest, at the end.",
+            "name_required": "Give the Senquip a name.",
             "no_data": "No message arrived on the topic within 60 seconds. Check the topic, and that the Senquip is powered and publishing.",
             "mqtt_unavailable": "The MQTT integration is not set up, or did not load. Check it under Settings > Devices & services, then try again.",
             "invalid_payload": "The message on this topic is not Senquip data. Check that the topic carries the Senquip's JSON data.",
@@ -204,6 +217,9 @@
             "unknown": "Unexpected error. The Home Assistant log has the details.",
             "duplicate_port_name": "Another CAN port has this name. Give each port a name of its own.",
             "port_name_too_long": "This name is too long. Use 64 characters or fewer."
+        },
+        "abort": {
+            "entry_changed": "This Senquip's ports or signals were changed somewhere else while this form was open, so nothing was saved. Open Configure again."
         }
     },
     "entity": {
