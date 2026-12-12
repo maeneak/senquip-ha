@@ -183,7 +183,7 @@ If new HA imports are added, update both stubs and module registration.
 3. Do not reintroduce legacy config keys (`selected_sensors`, `j1939_profiles`) or legacy signal key patterns.
 4. For raw protocols, signals stay raw (`can.<port>.<protocol>.raw.<pgn>`) until a real decoder is implemented.
 5. Keep profile filtering by `base_protocol` in config flow.
-6. UI text lives only in `custom_components/senquip/translations/en.json`. There is no `strings.json`: a custom integration does not use one. Entity names of keyed sensors are there too (`entity.sensor.<key>.name`), and icons are in `custom_components/senquip/icons.json`.
+6. UI text lives in `custom_components/senquip/translations/en.json`. The exception is text of the flows that depends on what was found, which a translation cannot count or leave out: the notes given as placeholders (`*_note`), the headings of the ports (`_port_headings`) and what follows a signal's name in its label (`not available`, `not reporting now`, `last seen ...`). These are built in `config_flow.py` and must not repeat a text of `en.json`, such as the name of a section. There is no `strings.json`: a custom integration does not use one. Entity names of keyed sensors are there too (`entity.sensor.<key>.name`), and icons are in `custom_components/senquip/icons.json`.
 7. Tests, scenarios and documents use made-up device IDs (`DEMOPORT1`, `DEMOSTBD1`) and addresses. Do not add real device IDs, addresses, positions or diagnostics downloads to the repository.
 8. The README describes what the integration does now. What changed in a version, and what to check when updating to it, goes in that version's GitHub release notes, not in the README.
 

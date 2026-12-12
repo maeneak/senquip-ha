@@ -275,6 +275,9 @@ def test_frames_are_in_the_order_of_their_numbers():
         (["b", "A", "c"], ["A", "b", "c"]),
         (["2 Stroke", "Engine", "10 Bar"], ["2 Stroke", "10 Bar", "Engine"]),
         (["Engine", "", "Engine Speed"], ["", "Engine", "Engine Speed"]),
+        # A raised or lowered figure is a digit to Python, and no number
+        (["Volume x10³", "Volume x2", "CO₂ 1"], ["CO₂ 1", "Volume x2", "Volume x10³"]),
+        (["Tank ٣", "Tank 12"], ["Tank ٣", "Tank 12"]),
     ],
 )
 def test_names_are_sorted_with_their_numbers_as_numbers(names, ordered):
@@ -315,6 +318,30 @@ def test_setup_ticks_the_recommended_signals_only():
     # No unrecognised frame; every frame of a protocol that decodes nothing
     assert not [key for key in on if ".j1939.raw." in key]
     assert "can.can2.nmea2000.raw.130306" in on
+
+
+def test_a_signal_two_units_send_is_recommended_as_one_is():
+    """The first unit reports not available, the second a value."""
+    idle = "FFFFFFFFFFFFFFFF"
+    frames = [
+        {"id": 0x18FEE600, "data": idle},
+        {"id": 0x18FEE601, "data": CLOCK["data"]},
+        {"id": 0x0CF00400, "data": idle},
+        {"id": 0x0CF00401, "data": EEC1["data"]},
+    ]
+    decoder, _ = J1939.build_decoder([])
+
+    signals = {signal.key: signal for signal in J1939.discover_signals(frames, "can1", decoder)}
+
+    year = signals["can.can1.j1939.spn964"]
+    assert (year.sample_value, year.default_selected) == (2026, False)
+    assert not [spn for spn in (959, 960, 961, 962, 963) if signals[f"can.can1.j1939.spn{spn}"].default_selected]
+    speed = signals["can.can1.j1939.spn190"]
+    assert (speed.sample_value, speed.default_selected) == (1486.0, True)
+    # The same, with the value first
+    again = {s.key: s for s in J1939.discover_signals(frames[::-1], "can1", decoder)}
+    assert again["can.can1.j1939.spn964"].default_selected is False
+    assert again["can.can1.j1939.spn190"].default_selected is True
 
 
 def test_what_is_not_recommended_is_still_offered():
@@ -469,6 +496,21 @@ def test_a_port_given_another_protocol_gets_its_recommended_signals_ticked():
     assert frames <= on
     # What it had under the other protocol is gone
     assert "can.can1.j1939.spn190" not in offered(form)
+
+
+def test_a_port_saved_without_a_protocol_is_not_a_new_port():
+    """Configure Ports takes such a port as J1939: that is no change of protocol."""
+    selected = ["internal.main.vin", "can.can1.j1939.spn190"]
+    flow = _flow(selected=selected)
+    saved = flow.config_entry.data["port_configs"]
+    saved["can1"]["protocol"] = None
+    flow._port_configs = deserialize_port_configs(saved)
+    assert flow._port_configs["can1"].protocol is None
+
+    form = _run_to_signals(flow, PAYLOAD_CAN2_ON)
+
+    assert set(ticked(form)) == set(selected)
+    assert "can.can1.j1939.spn513" in offered(form)
 
 
 def test_a_port_that_was_on_with_nothing_selected_stays_unticked():

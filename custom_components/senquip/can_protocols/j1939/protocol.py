@@ -325,7 +325,9 @@ class J1939CANProtocol:
                         index = spn_index[spn_num]
                         if discovered[index].sample_value is None and spn_value is not None:
                             discovered[index] = replace(
-                                discovered[index], sample_value=spn_value, default_selected=True
+                                discovered[index],
+                                sample_value=spn_value,
+                                default_selected=spn_num not in NOT_RECOMMENDED_SPNS,
                             )
                         continue
                     spn_index[spn_num] = len(discovered)

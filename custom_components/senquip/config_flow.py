@@ -507,7 +507,8 @@ class _SignalChoices:
 def _natural(text: str) -> list[Any]:
     """Sort key that takes the numbers in a name as numbers: PGN 900 before PGN 65300."""
     return [
-        (0, int(part), "") if part.isdigit() else (1, 0, part)
+        # isdecimal, as the pattern splits on: isdigit also takes "³", which is no number
+        (0, int(part), "") if part.isdecimal() else (1, 0, part)
         for part in re.split(r"(\d+)", text.casefold())
         if part
     ]
@@ -613,8 +614,8 @@ def _unrecognised_note(choices: _SignalChoices) -> str:
     parts: list[str] = []
     if choices.has_unrecognised:
         parts.append(
-            "Frames the decoder does not recognise are listed as raw data in the "
-            "*unrecognised frames* section of their port."
+            "Frames the decoder does not recognise are listed as raw data in a "
+            "closed section below their port's."
         )
     if choices.hidden_empty:
         count = choices.hidden_empty
@@ -1354,6 +1355,11 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         # set up like a new one: its recommended signals are ticked, those
         # that only recorded frames give as well
         saved_ports = deserialize_port_configs(self.config_entry.data.get(CONF_PORT_CONFIGS))
+
+        def protocol_of(config: PortConfig) -> str:
+            # A port saved without a protocol is J1939, as Configure Ports takes it
+            return config.protocol or CAN_PROTOCOL_J1939
+
         new_ports = {
             port_id
             for port_id in CAN_PORTS
@@ -1361,7 +1367,7 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
             and now_config.active
             and not (
                 saved_ports[port_id].active
-                and saved_ports[port_id].protocol == now_config.protocol
+                and protocol_of(saved_ports[port_id]) == protocol_of(now_config)
             )
         }
 

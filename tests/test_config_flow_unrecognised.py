@@ -82,7 +82,7 @@ def test_config_flow_form_has_collapsed_unrecognised_section():
     assert field == RAW_SIGNALS_FIELD
     assert set(offered(form, RAW_SECTION)) == {RAW_WITH_DATA}
     note = form["description_placeholders"]["unrecognised_note"]
-    assert "*unrecognised frames* section of their port" in note
+    assert "in a closed section below their port's" in note
     assert "1 unrecognised frame that only reports" in note
     # The other sections are open
     for key, part in form["data_schema"].items():
