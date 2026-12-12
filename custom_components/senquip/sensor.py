@@ -180,6 +180,12 @@ class SenquipSensorEntity(SenquipEntity, SensorEntity):
             self._attr_entity_category = sensor_meta.entity_category
         if sensor_meta.options is not None:
             self._attr_options = sensor_meta.options
+        if sensor_meta.suggested_display_precision is not None and self._is_number:
+            # Only on a sensor that always gives a number: Home Assistant
+            # takes a precision as a promise of one, and then refuses text
+            self._attr_suggested_display_precision = (
+                sensor_meta.suggested_display_precision
+            )
 
         self._attr_device_info = signal_device_info(
             sensor_key, device_id, device_name, via_device_id, port_names

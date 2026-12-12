@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
@@ -18,6 +19,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
     UnitOfVolume,
+    UnitOfVolumeFlowRate,
 )
 
 DOMAIN = "senquip"
@@ -219,6 +221,12 @@ class SensorMeta:
     # without a key is called (a J1939 signal, a payload value not known)
     translation_key: str | None = None
     translation_placeholders: dict[str, str] | None = None
+    # How many decimals Home Assistant shows by default. It keeps the full
+    # value, and the user can choose another number for an entity. Without
+    # one Home Assistant goes by the device class, which shows a voltage
+    # without decimals and a pressure in kPa with two. Only for a sensor
+    # with a unit: a precision makes Home Assistant refuse text
+    suggested_display_precision: int | None = None
 
 
 _INTERNAL_SENSORS: dict[str, SensorMeta] = {
@@ -226,34 +234,39 @@ _INTERNAL_SENSORS: dict[str, SensorMeta] = {
         name="System Voltage",
         device_class=SensorDeviceClass.VOLTAGE,
         unit=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=2,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "vin": SensorMeta(
         name="Input Voltage",
         device_class=SensorDeviceClass.VOLTAGE,
         unit=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=2,
     ),
     "ambient": SensorMeta(
         name="Ambient Temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
     ),
     "light": SensorMeta(
         name="Light Level",
         device_class=SensorDeviceClass.ILLUMINANCE,
         unit=LIGHT_LUX,
+        suggested_display_precision=0,
     ),
-    "accel_x": SensorMeta(name="Acceleration X", unit="g"),
-    "accel_y": SensorMeta(name="Acceleration Y", unit="g"),
-    "accel_z": SensorMeta(name="Acceleration Z", unit="g"),
-    "roll": SensorMeta(name="Roll", unit=DEGREE),
-    "pitch": SensorMeta(name="Pitch", unit=DEGREE),
-    "angle": SensorMeta(name="Tilt Angle", unit=DEGREE),
+    "accel_x": SensorMeta(name="Acceleration X", unit="g", suggested_display_precision=2),
+    "accel_y": SensorMeta(name="Acceleration Y", unit="g", suggested_display_precision=2),
+    "accel_z": SensorMeta(name="Acceleration Z", unit="g", suggested_display_precision=2),
+    "roll": SensorMeta(name="Roll", unit=DEGREE, suggested_display_precision=1),
+    "pitch": SensorMeta(name="Pitch", unit=DEGREE, suggested_display_precision=1),
+    "angle": SensorMeta(name="Tilt Angle", unit=DEGREE, suggested_display_precision=1),
     "movement_hrs": SensorMeta(
         name="Movement Hours",
         device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         unit=UnitOfTime.HOURS,
+        suggested_display_precision=1,
     ),
     "motion": SensorMeta(
         name="Motion Count",
@@ -263,6 +276,7 @@ _INTERNAL_SENSORS: dict[str, SensorMeta] = {
         name="WiFi Signal Strength",
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         unit=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        suggested_display_precision=0,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "wifi_ip": SensorMeta(
@@ -279,21 +293,25 @@ _INTERNAL_SENSORS: dict[str, SensorMeta] = {
         name="Analog Input 1",
         device_class=SensorDeviceClass.VOLTAGE,
         unit=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=2,
     ),
     "analog2": SensorMeta(
         name="Analog Input 2",
         device_class=SensorDeviceClass.VOLTAGE,
         unit=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=2,
     ),
     "current1": SensorMeta(
         name="Current Input 1",
         device_class=SensorDeviceClass.CURRENT,
         unit="mA",
+        suggested_display_precision=2,
     ),
     "current2": SensorMeta(
         name="Current Input 2",
         device_class=SensorDeviceClass.CURRENT,
         unit="mA",
+        suggested_display_precision=2,
     ),
     "pulse1": SensorMeta(
         name="Pulse Count 1",
@@ -363,7 +381,11 @@ SPN_UNIT_TO_HA: dict[str, tuple[SensorDeviceClass | None, str | None, SensorStat
     "day": (None, "day", SensorStateClass.MEASUREMENT),
     "month": (None, None, SensorStateClass.MEASUREMENT),
     "year": (None, None, SensorStateClass.MEASUREMENT),
-    "L/h": (None, "L/h", SensorStateClass.MEASUREMENT),
+    "L/h": (
+        SensorDeviceClass.VOLUME_FLOW_RATE,
+        UnitOfVolumeFlowRate.LITERS_PER_HOUR,
+        SensorStateClass.MEASUREMENT,
+    ),
     "km/L": (None, "km/L", SensorStateClass.MEASUREMENT),
     "A": (
         SensorDeviceClass.CURRENT,
@@ -371,4 +393,35 @@ SPN_UNIT_TO_HA: dict[str, tuple[SensorDeviceClass | None, str | None, SensorStat
         SensorStateClass.MEASUREMENT,
     ),
 }
+
+
+# The most decimals shown for a J1939 signal, by the unit in its table: what
+# a gauge for it shows. A signal with another unit gets SPN_MAX_DECIMALS
+SPN_UNIT_MAX_DECIMALS: dict[str, int] = {
+    "rpm": 0,
+    "deg C": 1,
+    "h": 1,
+    "km/h": 1,
+    "L": 1,
+    "L/h": 1,
+}
+SPN_MAX_DECIMALS = 2
+
+
+def _decimals(number: float) -> int:
+    """Return how many decimals a number is written with (0.05: two; 4: none)."""
+    exponent = Decimal(str(number)).normalize().as_tuple().exponent
+    return max(0, -exponent) if isinstance(exponent, int) else 0
+
+
+def spn_display_precision(resolution: float, offset: float, unit: str | None) -> int:
+    """Return how many decimals to show for a J1939 signal.
+
+    As many as its values have, which is as many as its resolution and its
+    offset have (none for a step of 4 kPa, one for 0.5 kPa), but no more
+    than is sensible for the unit: engine speed comes in steps of 0.125 rpm
+    and is shown in whole rpm.
+    """
+    most = SPN_UNIT_MAX_DECIMALS.get(unit or "", SPN_MAX_DECIMALS)
+    return min(max(_decimals(resolution), _decimals(offset)), most)
 

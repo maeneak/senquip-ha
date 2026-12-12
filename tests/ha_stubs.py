@@ -27,6 +27,7 @@ class SensorDeviceClass(str, enum.Enum):
     VOLUME = "volume"
     PRESSURE = "pressure"
     CURRENT = "current"
+    VOLUME_FLOW_RATE = "volume_flow_rate"
 
 
 class SensorStateClass(str, enum.Enum):
@@ -124,6 +125,11 @@ class UnitOfPressure(str, enum.Enum):
 class UnitOfVolume(str, enum.Enum):
     LITERS = "L"
     GALLONS = "gal"
+
+
+class UnitOfVolumeFlowRate(str, enum.Enum):
+    LITERS_PER_HOUR = "L/h"
+    GALLONS_PER_HOUR = "gal/h"
 
 
 # ---------------------------------------------------------------------------
