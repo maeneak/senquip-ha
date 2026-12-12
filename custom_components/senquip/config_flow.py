@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -69,12 +69,31 @@ from .signal_keys import normalize_selected_signals
 
 _LOGGER = logging.getLogger(__name__)
 
+# The name and the topic of a Senquip: asked for at setup, changed in reconfigure
 STEP_USER_SCHEMA = vol.Schema(
     {
         vol.Required("device_name"): str,
         vol.Required("mqtt_topic"): str,
     }
 )
+
+
+def _clean_name(raw: Any) -> str:
+    """A Senquip's name as it is saved: without spare spaces."""
+    return " ".join(str(raw).split())
+
+
+def _name_and_topic_errors(name: str, topic: str) -> dict[str, str]:
+    """The errors of a name and a topic as typed, by field."""
+    errors: dict[str, str] = {}
+    if not name:
+        errors["device_name"] = "name_required"
+    try:
+        # Home Assistant's own check: what it refuses here, it cannot subscribe to
+        mqtt.valid_subscribe_topic(topic)
+    except vol.Invalid:
+        errors["mqtt_topic"] = "invalid_topic"
+    return errors
 
 
 @dataclass
@@ -273,6 +292,37 @@ def _merge_detected_ports(
 def _default_port_name(device_name: str, port_id: str) -> str:
     """The name offered for a port that has none: "<Senquip> CAN 1"."""
     return f"{device_name} {PORT_DISPLAY_NAMES.get(port_id, port_id)}".strip()
+
+
+def _ports_after_rename(
+    configs: dict[str, PortConfig], old_name: str, new_name: str
+) -> dict[str, PortConfig]:
+    """The port configs once the Senquip has another name.
+
+    A port that is still called what setup suggested for it, the Senquip's
+    name and the port ("Starboard CAN 1"), is called after the new name. A
+    port with a name of its own keeps it; a port without one is called as
+    the Senquip is in any case. A port also keeps its name when the new one
+    would be too long, or is what another port is called.
+    """
+    renamed = dict(configs)
+    for port_id in CAN_PORTS:
+        config = configs.get(port_id)
+        if config is None or not config.name:
+            continue
+        if config.name != clean_port_name(_default_port_name(old_name, port_id)):
+            continue
+        name = clean_port_name(_default_port_name(new_name, port_id))
+        if name is None or len(name) > PORT_NAME_MAX_LENGTH:
+            continue
+        taken = {
+            other.name.casefold()
+            for other_id, other in renamed.items()
+            if other_id != port_id and other.name
+        }
+        if name.casefold() not in taken:
+            renamed[port_id] = replace(config, name=name)
+    return renamed
 
 
 def _port_name_field(port_id: str, suggested: str | None) -> vol.Optional:
@@ -846,17 +896,58 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._device_name = user_input["device_name"]
-            self._mqtt_topic = user_input["mqtt_topic"]
-            if not self._mqtt_topic.strip():
-                errors["mqtt_topic"] = "invalid_topic"
-            else:
+            self._device_name = _clean_name(user_input["device_name"])
+            self._mqtt_topic = str(user_input["mqtt_topic"]).strip()
+            errors = _name_and_topic_errors(self._device_name, self._mqtt_topic)
+            if not errors:
                 return await self.async_step_discover()
 
         return self.async_show_form(
             step_id="user",
-            data_schema=STEP_USER_SCHEMA,
+            # Shown again with what was typed, when it is refused
+            data_schema=self.add_suggested_values_to_schema(STEP_USER_SCHEMA, user_input or {}),
             errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change what a Senquip is called, or the topic it publishes to.
+
+        Its ports and signals are changed in the options flow. The device ID
+        stays, and with it every unique ID: entities keep their IDs.
+        """
+        entry = self._get_reconfigure_entry()
+        old_name = str(entry.data.get(CONF_DEVICE_NAME, ""))
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = _clean_name(user_input["device_name"])
+            topic = str(user_input["mqtt_topic"]).strip()
+            errors = _name_and_topic_errors(name, topic)
+            if not errors:
+                updates: dict[str, Any] = {CONF_DEVICE_NAME: name, CONF_MQTT_TOPIC: topic}
+                if name != old_name:
+                    ports = deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS))
+                    renamed = _ports_after_rename(ports, old_name, name)
+                    if renamed != ports:
+                        updates[CONF_PORT_CONFIGS] = serialize_port_configs(renamed)
+                return self.async_update_reload_and_abort(
+                    entry,
+                    # A title that the user gave the entry is theirs
+                    title=name if entry.title == old_name else entry.title,
+                    data_updates=updates,
+                    reload_even_if_entry_is_unchanged=False,
+                )
+
+        shown = user_input or {
+            "device_name": old_name,
+            "mqtt_topic": entry.data.get(CONF_MQTT_TOPIC, ""),
+        }
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(STEP_USER_SCHEMA, shown),
+            errors=errors,
+            description_placeholders={"device_id": str(entry.data.get(CONF_DEVICE_ID, ""))},
         )
 
     async def async_step_discovered(

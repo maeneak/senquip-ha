@@ -53,6 +53,7 @@ _ha_components.__path__ = []
 _ha_mqtt = ModuleType("homeassistant.components.mqtt")
 _ha_mqtt.async_subscribe = MagicMock()
 _ha_mqtt.async_wait_for_mqtt_client = MagicMock()
+_ha_mqtt.valid_subscribe_topic = ha_stubs.valid_subscribe_topic
 _ha_mqtt.models = ha_stubs.mqtt_models
 _ha_mqtt_models = ModuleType("homeassistant.components.mqtt.models")
 _ha_mqtt_models.ReceiveMessage = ha_stubs._MQTTModels.ReceiveMessage
@@ -135,6 +136,7 @@ _vol = MagicMock()
 _vol.Schema = lambda x: x
 _vol.Required = _VolMarker
 _vol.Optional = _VolMarker
+_vol.Invalid = ha_stubs.Invalid
 
 # Register all modules
 sys.modules.update({

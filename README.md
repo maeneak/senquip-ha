@@ -117,7 +117,7 @@ Needs Home Assistant 2026.11 or newer.
 2. Add `Senquip Telemetry`.
 3. Enter:
    - Device name
-   - MQTT topic (example: `senquip/DEMOSTBD1/data`)
+   - MQTT topic (example: `senquip/DEMOSTBD1/data`). A topic that Home Assistant cannot subscribe to is refused
 4. Wait for discovery message.
 5. In `Configure Ports`:
    - Name each active CAN port after what is connected to it, for example `Main engine` or `Generator`. The port's device is called this, and its entities are named after it. Setup suggests the device name followed by `CAN 1` or `CAN 2`. A port whose name is left empty gets the Senquip's device name. Two ports cannot have the same name.
@@ -135,6 +135,14 @@ Needs Home Assistant 2026.11 or newer.
 When setup cannot read the Senquip, it says why: the Senquip is already set up, no message arrived on the topic within 60 seconds, the MQTT integration is not set up, the message is not Senquip data, or the message has no device ID. `Configure` waits for this Senquip's own message, and says so when the topic only carries another Senquip's.
 
 A CAN port only appears in the payload while something on that bus is transmitting. Set the device up with the engine ECUs powered (key on), or a powered-off port is not offered. If they are off, finish the setup without CAN: once an engine has run, `Configure` offers its port and signals from the recorded frames, even with the engine off again (see [Recorded CAN frames](#recorded-can-frames)).
+
+### Changing the name or the topic
+
+Use `Reconfigure` in the menu of the integration entry to change what the Senquip is called, or the MQTT topic it publishes to. Ports and signals are changed with `Configure` (see [Changing signals later](#changing-signals-later)).
+
+- The entities keep their IDs, their history and their statistics: they go by the Senquip's device ID, which does not change
+- A new name renames the Senquip's device, and the entry unless you gave the entry a title of your own. A CAN port without a name follows, and so does a port that is still called what setup suggested (`<old name> CAN 1`). A port that you named keeps its name, and a device that you renamed in Home Assistant keeps that name
+- A new topic is subscribed to at once. It is checked as Home Assistant checks any topic it subscribes to: it is not empty, a `+` stands for one whole level, and a `#` for the rest, at the end. It is not checked that the Senquip publishes there: until it does, its sensors are unavailable
 
 ### Changing signals later
 

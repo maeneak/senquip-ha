@@ -410,6 +410,24 @@ class ConfigFlow(_FlowHandler):
     def _abort_if_unique_id_configured(self):
         pass
 
+    def _get_reconfigure_entry(self):
+        return self.hass.config_entries.async_get_known_entry(self.context["entry_id"])
+
+    def async_update_reload_and_abort(
+        self, entry, *, title=None, data_updates=None, reload_even_if_entry_is_unchanged=True
+    ):
+        """As Home Assistant: change the entry, reload it when asked to or
+        when it changed, and end the flow. ``reloaded`` says which."""
+        changed = False
+        if title is not None and title != entry.title:
+            entry.title = title
+            changed = True
+        if data_updates is not None and {**entry.data, **data_updates} != entry.data:
+            entry.data = {**entry.data, **data_updates}
+            changed = True
+        self.reloaded = reload_even_if_entry_is_unchanged or changed
+        return {"type": "abort", "reason": "reconfigure_successful"}
+
 
 class OptionsFlow(_FlowHandler):
     """Stub options flow.
@@ -440,6 +458,16 @@ class OptionsFlow(_FlowHandler):
 
     def async_create_entry(self, **kwargs):
         return kwargs
+
+
+def start_reconfigure_flow(flow_class, entry):
+    """Create a config flow that reconfigures an entry, as Home Assistant does."""
+    flow = flow_class()
+    flow.hass = SimpleNamespace(
+        config_entries=SimpleNamespace(async_get_known_entry=lambda entry_id: entry)
+    )
+    flow.context = {"source": "reconfigure", "entry_id": getattr(entry, "entry_id", "test_entry")}
+    return flow
 
 
 def start_options_flow(flow_class, entry, hass=None, *, read_entry=True):
@@ -526,6 +554,38 @@ class SelectSelector:
 # ---------------------------------------------------------------------------
 # homeassistant.components.mqtt
 # ---------------------------------------------------------------------------
+
+class Invalid(Exception):
+    """voluptuous.Invalid: what a validator raises."""
+
+
+def valid_subscribe_topic(topic):
+    """Home Assistant's check of a topic to subscribe to, rule for rule."""
+    if not isinstance(topic, str):
+        raise Invalid("expected str")
+    if not topic:
+        raise Invalid("MQTT topic name/filter must not be empty.")
+    if len(topic.encode("utf-8")) > 65535:
+        raise Invalid("MQTT topic name/filter must not be longer than 65535 encoded bytes.")
+    for char in topic:
+        if char == "\0":
+            raise Invalid("MQTT topic name/filter must not contain null character.")
+        if char <= "\u001f" or "\u007f" <= char <= "\u009f":
+            raise Invalid("MQTT topic name/filter must not contain control characters.")
+    for index, char in enumerate(topic):
+        if char == "+" and (
+            (index > 0 and topic[index - 1] != "/")
+            or (index < len(topic) - 1 and topic[index + 1] != "/")
+        ):
+            raise Invalid("Single-level wildcard must occupy an entire level of the filter")
+    index = topic.find("#")
+    if index != -1:
+        if index != len(topic) - 1:
+            raise Invalid("Multi-level wildcard must be the last character in the topic filter.")
+        if len(topic) > 1 and topic[index - 1] != "/":
+            raise Invalid("Multi-level wildcard must be after a topic level separator.")
+    return topic
+
 
 class _MQTTModels:
     class ReceiveMessage:
