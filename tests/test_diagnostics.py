@@ -24,7 +24,6 @@ from custom_components.senquip.const import (
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
     DIAGNOSTICS_MAX_FRAMES,
-    DOMAIN,
     build_default_port_configs,
     serialize_port_configs,
 )
@@ -138,8 +137,10 @@ HIDDEN_MESSAGES = [
 
 
 def _run(coordinator, entry_data):
+    """Download the diagnostics of an entry; with no coordinator it is not loaded."""
     entry = ConfigEntry(data=entry_data, entry_id="entry1")
-    entry.runtime_data = coordinator
+    if coordinator is not None:
+        entry.runtime_data = coordinator
     loop = asyncio.new_event_loop()
     try:
         return loop.run_until_complete(async_get_config_entry_diagnostics(None, entry))
@@ -210,6 +211,34 @@ def _position_decoder():
         unit="deg",
     )
     return J1939Decoder(pgn_database={65267: position}, spn_database={584: latitude})
+
+
+def test_an_entry_that_is_not_loaded_gives_its_configuration():
+    """Its setup failed or is being tried again: there is no coordinator."""
+    result = _run(
+        None,
+        {
+            CONF_DEVICE_ID: DEVICE,
+            CONF_DEVICE_NAME: f"Senquip {DEVICE}",
+            CONF_MQTT_TOPIC: f"site/{DEVICE}/data",
+            CONF_SELECTED_SIGNALS: ["internal.main.vin"],
+            CONF_PORT_CONFIGS: {"internal": {"family": "internal", "active": True}},
+        },
+    )
+    assert result == {
+        "loaded": False,
+        "config": {
+            "device_id": REDACTED,
+            "device_name": f"Senquip {REDACTED}",
+            "mqtt_topic": REDACTED,
+            "selected_signals": ["internal.main.vin"],
+            "port_configs": {"internal": {"family": "internal", "active": True}},
+        },
+    }
+
+
+def test_a_loaded_entry_says_so():
+    assert _download({CONF_DEVICE_ID: DEVICE}, data={})["loaded"] is True
 
 
 def test_device_id_and_topic_are_redacted():

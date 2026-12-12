@@ -62,12 +62,12 @@ Investigated and not planned:
 - [x] **Repository description and topics,** then add the HACS validation action to the checks.
 - [x] **First tagged release.** The tag matches the manifest version and carries release notes. Move the change history out of the README into the releases. Versions before 0.12.1 were never tagged, so the notes of 0.12.1 carry theirs.
 
-## Phase 3: foundation (0.13.0)
+## Phase 3: foundation (0.13.x)
 
-Internal changes that the phase 4 work builds on. Released as 0.13.0 when the phase is done.
+Internal changes that the phase 4 work builds on. 0.13.0 is the release that needs Home Assistant 2026.11. A later item that changes what a user sees gets its own version; one that only moves code or adds tests does not.
 
 - [x] **Raise the minimum version to 2026.11** and delete the compatibility code for older cores, including the device link shim in `device.py`. The unit tests run on Python 3.14, which that version needs.
-- [x] **Runtime data on the config entry** (`entry.runtime_data`, typed entry) in place of `hass.data`.
+- [x] **Runtime data on the config entry** (`entry.runtime_data`, typed entry) in place of `hass.data`. Found by the review: a diagnostics download of an entry that is not loaded failed. It now gives the configuration and says that the entry is not loaded.
 - [ ] **Module layout.** Coordinator in `coordinator.py`, shared entity base in `entity.py`.
 - [x] **Flow types.** `ConfigFlowResult`, an options flow that does not take the entry in its constructor, and `PARALLEL_UPDATES` on both platforms.
 - [ ] **Fault history sensor lifecycle.** It overrides the add and remove hooks, so it needs the opt-in that Home Assistant requires before 2027.11. Drop the restore path kept for logs saved by 0.6.0.

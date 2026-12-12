@@ -702,9 +702,9 @@ async def _async_replace_stored_plan(
             await store.async_remove()
         else:
             await store.async_save(planned)
-        # A write that fails must not pass for one that worked, with an
-        # older file still in place. So read the result back, through a new
-        # Store, which reads the file
+        # Home Assistant logs a write that fails and does not raise, and
+        # an older file then stays in place. So read the result back,
+        # through a new Store, which reads the file
         on_disk = await _unique_id_moves_store(hass, device_id, minor_version).async_load()
     except Exception:  # noqa: BLE001 - any failure gets the same answer
         _LOGGER.exception("Could not write .storage/%s", store.key)

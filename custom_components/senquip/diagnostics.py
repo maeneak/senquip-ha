@@ -142,8 +142,24 @@ _DECODED_SIGNAL_KEY = re.compile(r"can\.(?P<port>[^.]+)\.[^.]+\.spn(?P<spn>\d+)"
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: SenquipConfigEntry
 ) -> dict[str, Any]:
-    """Return diagnostics for a config entry."""
-    coordinator = entry.runtime_data
+    """Return diagnostics for a config entry.
+
+    An entry that is not loaded has no coordinator: its setup failed or is
+    being tried again, which is when a download is wanted. It gets its
+    configuration and ``"loaded": False``.
+    """
+    device_id = _device_id_pattern(entry.data.get(CONF_DEVICE_ID))
+    config = {
+        "device_id": entry.data.get(CONF_DEVICE_ID),
+        "device_name": entry.data.get(CONF_DEVICE_NAME),
+        "mqtt_topic": entry.data.get(CONF_MQTT_TOPIC),
+        "selected_signals": entry.data.get(CONF_SELECTED_SIGNALS, []),
+        "port_configs": entry.data.get(CONF_PORT_CONFIGS, {}),
+    }
+    coordinator = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        return _redact({"loaded": False, "config": config}, device_id)
+
     can_diag = coordinator.diagnostics
     can_summary: dict[str, Any] = {}
 
@@ -178,23 +194,14 @@ async def async_get_config_entry_diagnostics(
 
     current_values = coordinator.data or {}
     report = {
-        "config": {
-            "device_id": entry.data.get(CONF_DEVICE_ID),
-            "device_name": entry.data.get(CONF_DEVICE_NAME),
-            "mqtt_topic": entry.data.get(CONF_MQTT_TOPIC),
-            "selected_signals": entry.data.get(CONF_SELECTED_SIGNALS, []),
-            "port_configs": entry.data.get(CONF_PORT_CONFIGS, {}),
-        },
+        "loaded": True,
+        "config": config,
         "current_values": current_values,
         "can_bus": can_summary,
         "profile_errors": getattr(coordinator, "_profile_errors", {}),
         "can_frame_history": _can_frame_history(coordinator),
     }
-    return _redact(
-        report,
-        _device_id_pattern(entry.data.get(CONF_DEVICE_ID)),
-        _signals_of_hidden_messages(coordinator, current_values),
-    )
+    return _redact(report, device_id, _signals_of_hidden_messages(coordinator, current_values))
 
 
 def _device_id_pattern(device_id: Any) -> re.Pattern[str] | None:

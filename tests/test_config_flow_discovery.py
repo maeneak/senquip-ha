@@ -17,7 +17,11 @@ from custom_components.senquip.config_flow import (
     SenquipOptionsFlow,
     _DiscoveryError,
 )
-from custom_components.senquip.const import build_default_port_configs, serialize_port_configs
+from custom_components.senquip.const import (
+    build_default_port_configs,
+    deserialize_port_configs,
+    serialize_port_configs,
+)
 from tests.ha_stubs import start_options_flow
 
 MQTT = "custom_components.senquip.config_flow.mqtt"
@@ -32,7 +36,7 @@ def _setup_flow() -> SenquipConfigFlow:
     return flow
 
 
-def _options_flow() -> SenquipOptionsFlow:
+def _options_flow(*, read_entry: bool = True) -> SenquipOptionsFlow:
     entry = SimpleNamespace(
         entry_id="one",
         data={
@@ -45,7 +49,7 @@ def _options_flow() -> SenquipOptionsFlow:
             ),
         },
     )
-    return start_options_flow(SenquipOptionsFlow, entry)
+    return start_options_flow(SenquipOptionsFlow, entry, read_entry=read_entry)
 
 
 def _discover(flow, *messages: str, client: bool = True) -> list[str]:
@@ -413,6 +417,23 @@ FAILED_WITHOUT_MQTT = {"step_id": "discovery_failed", "errors": {"base": "mqtt_u
 def test_setup_without_mqtt_shows_the_error():
     flow = SenquipConfigFlow()
     assert _configure(flow, "user", USER_INPUT, client=False) == FAILED_WITHOUT_MQTT
+
+
+def test_options_read_their_entry_in_the_first_step():
+    """Home Assistant builds an options flow without its entry.
+
+    Without the device ID every payload is another Senquip's, and without
+    the port settings a save would switch every port off.
+    """
+    flow = _options_flow(read_entry=False)
+    assert (flow._device_id, flow._port_configs) == ("", {})
+
+    result = _configure(flow, "init", None, json.dumps({"deviceid": "DEV1", "vin": 24.0}))
+
+    assert "errors" not in result
+    assert flow._device_id == "DEV1"
+    assert flow._port_configs == deserialize_port_configs(flow.config_entry.data["port_configs"])
+    assert flow._port_configs["internal"].active is True
 
 
 def test_options_without_mqtt_show_the_error():

@@ -8,7 +8,7 @@ from __future__ import annotations
 import enum
 import json
 from dataclasses import dataclass
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 
 
@@ -419,12 +419,13 @@ class OptionsFlow:
         return kwargs
 
 
-def start_options_flow(flow_class, entry, hass=None):
+def start_options_flow(flow_class, entry, hass=None, *, read_entry=True):
     """Create an options flow for an entry the way Home Assistant does.
 
     ``hass`` may be any object; it is given the entry lookup the flow uses.
     The flow then reads the entry as its first step does, so a test can go
-    to a later step directly.
+    to a later step directly. With ``read_entry=False`` that is left to the
+    first step, as in Home Assistant.
     """
     hass = SimpleNamespace() if hass is None else hass
     if not hasattr(hass, "config_entries"):
@@ -439,7 +440,8 @@ def start_options_flow(flow_class, entry, hass=None):
     flow = flow_class()
     flow.hass = hass
     flow.handler = entry_id
-    flow._read_entry()
+    if read_entry:
+        flow._read_entry()
     return flow
 
 

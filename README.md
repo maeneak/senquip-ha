@@ -227,6 +227,8 @@ Diagnostics payload includes:
 - Current values
 - Per-port CAN frame summaries including protocol and known/unknown frame counts
 
+A Senquip that could not be set up, for example while the MQTT integration is not running, gives a download with its configuration only, marked `"loaded": false`.
+
 The download can be posted in a public issue. These are replaced with `**REDACTED**`:
 
 - The device ID, wherever it is written, and the MQTT topic. A Senquip that was set up without a device ID, which older versions allowed, is called `unknown`; that word is left in the text

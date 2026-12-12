@@ -38,7 +38,6 @@ from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
-    DOMAIN,
     PortConfig,
     build_default_port_configs,
     deserialize_port_configs,
