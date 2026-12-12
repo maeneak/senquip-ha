@@ -12,6 +12,13 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# The tests in tests_ha/ run in Home Assistant itself. The stubs below would
+# replace its modules under them, so the two sets cannot share a run
+if hasattr(sys.modules.get("homeassistant"), "__file__"):
+    raise RuntimeError(
+        "Home Assistant itself is loaded. Run the unit tests on their own: pytest tests"
+    )
+
 # ---------------------------------------------------------------------------
 # Install minimal HA stubs so our integration modules can be imported
 # without a full Home Assistant installation.

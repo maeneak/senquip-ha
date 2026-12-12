@@ -5,7 +5,8 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Weekly, so a new Home Assistant release that hassfest objects to shows up
+    # Weekly, so a new Home Assistant release that hassfest objects to, or that
+    # the integration does not run in, shows up
     - cron: "0 3 * * 1"
 
 permissions:
@@ -30,6 +31,52 @@ jobs:
           python-version: "3.14"
       - run: pip install -r requirements_test.txt
       - run: pytest tests/
+
+  # The tests in tests_ha/ run in a real Home Assistant core: the oldest
+  # version the integration supports, and the newest
+  core:
+    name: Home Assistant ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "2026.11"
+            homeassistant: "homeassistant==2026.11.*"
+            python: "3.14"
+          - name: latest
+            homeassistant: homeassistant
+            python: "3.14"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements_test_ha.txt "${{ matrix.homeassistant }}"
+      - run: python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
+      # pip takes the newest Home Assistant that runs on this job's Python. Once
+      # a release needs a newer Python, that is an old version: fail then, and
+      # do not go on testing it under the name "latest"
+      - name: Check that this is the newest Home Assistant
+        if: matrix.name == 'latest'
+        run: |
+          python - <<'EOF'
+          import json
+          import urllib.request
+
+          from homeassistant.const import __version__ as installed
+
+          with urllib.request.urlopen("https://pypi.org/pypi/homeassistant/json", timeout=30) as reply:
+              newest = json.load(reply)["info"]["version"]
+          if installed != newest:
+              raise SystemExit(
+                  f"Home Assistant {newest} is out, but pip installed {installed}. Set "
+                  "'python' of the latest entry in the matrix to the Python that the newest version needs"
+              )
+          print("Home Assistant", installed, "is the newest release")
+          EOF
+      - run: pytest tests_ha
 
   # Checks what HACS requires of the repository. The files are read from the
   # branch being checked. The description, the topics and the issue tracker
