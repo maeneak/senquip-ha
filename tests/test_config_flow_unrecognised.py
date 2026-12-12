@@ -27,7 +27,7 @@ CAN1 = [
     {"id": 0x18F00100, "data": "FFFFFFFFFFFFFFFF"},  # EBC1: unknown here, all N/A
     {"id": 0x18FDC600, "data": "FF04FFFFFFFFFFFF"},  # PGN 64966: unknown, has data
 ]
-PAYLOAD = {"deviceid": "HE8EV12LF", "vin": 28.2, "can1": CAN1}
+PAYLOAD = {"deviceid": "DEMOSTBD1", "vin": 28.2, "can1": CAN1}
 RAW_WITH_DATA = "can.can1.j1939.raw.64966"
 RAW_EMPTY = "can.can1.j1939.raw.61441"
 
@@ -74,7 +74,7 @@ def test_previously_selected_empty_frame_stays_visible():
 def test_config_flow_form_has_collapsed_unrecognised_section():
     discovered, configs = _discovered()
     flow = SenquipConfigFlow()
-    flow._device_id = "HE8EV12LF"
+    flow._device_id = "DEMOSTBD1"
     flow._port_configs = configs
     flow._discovered_signals = discovered
     form = asyncio.run(flow.async_step_select_signals())
@@ -94,7 +94,7 @@ def test_config_flow_saves_signals_from_both_lists():
     discovered, configs = _discovered()
     flow = SenquipConfigFlow()
     flow._device_name = "Starboard"
-    flow._device_id = "HE8EV12LF"
+    flow._device_id = "DEMOSTBD1"
     flow._mqtt_topic = "senquip/quad/stbd/json"
     flow._port_configs = configs
     flow._discovered_signals = discovered
@@ -151,7 +151,7 @@ def test_options_flow_keeps_selected_raw_frame_ticked_and_section_open():
         entry_id="stbd",
         data={
             "mqtt_topic": "senquip/quad/stbd/json",
-            "device_id": "HE8EV12LF",
+            "device_id": "DEMOSTBD1",
             "device_name": "Starboard",
             "selected_signals": ["internal.main.vin", "can.can1.j1939.spn190", RAW_EMPTY],
             "port_configs": serialize_port_configs(configs),

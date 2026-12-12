@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from .can_protocols.base import is_all_ff_sample
+from .payloads import can_frame
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,8 +39,6 @@ LAST_SEEN_RESOLUTION = timedelta(hours=1)
 PRUNE_INTERVAL = timedelta(hours=1)
 # A payload timestamp this far ahead of HA's clock is still taken as "now"
 MAX_CLOCK_AHEAD = timedelta(minutes=5)
-# Hex digits: a 64-byte CAN FD frame. Longer data is not a CAN frame.
-MAX_DATA_LENGTH = 128
 
 
 def can_catalogue_store_key(device_id: str) -> str:
@@ -76,23 +75,6 @@ class CatalogueFrame:
     last_seen: datetime
 
 
-def _valid_frame(frame: Any) -> tuple[int, str] | None:
-    """Return (can_id, data) for a well-formed payload frame, else None."""
-    if not isinstance(frame, dict):
-        return None
-    can_id = frame.get("id")
-    data = frame.get("data")
-    if not isinstance(can_id, int) or isinstance(can_id, bool) or can_id < 0:
-        return None
-    if not isinstance(data, str) or not data or len(data) > MAX_DATA_LENGTH:
-        return None
-    try:
-        bytes.fromhex(data)
-    except ValueError:
-        return None
-    return can_id, data
-
-
 class CANFrameCatalogue:
     """Raw CAN frames seen per port, keyed by CAN ID."""
 
@@ -104,7 +86,7 @@ class CANFrameCatalogue:
         port = self._ports.setdefault(port_id, {})
         changed = False
         for frame in frames:
-            valid = _valid_frame(frame)
+            valid = can_frame(frame)
             if valid is None:
                 continue
             can_id, data = valid
@@ -207,7 +189,7 @@ class CANFrameCatalogue:
             for raw_id, raw_entry in frames.items():
                 try:
                     can_id = int(raw_id)
-                    valid = _valid_frame({"id": can_id, "data": raw_entry["data"]})
+                    valid = can_frame({"id": can_id, "data": raw_entry["data"]})
                     first_seen = datetime.fromisoformat(raw_entry["first_seen"])
                     last_seen = datetime.fromisoformat(raw_entry["last_seen"])
                 except (KeyError, TypeError, ValueError):

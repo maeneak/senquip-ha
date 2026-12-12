@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from ...const import SPN_STATE_CLASS_OVERRIDES, SPN_UNIT_TO_HA, EntityCategory, SensorDeviceClass, SensorMeta, SensorStateClass
+from ...const import MAX_STATE_LENGTH, SPN_STATE_CLASS_OVERRIDES, SPN_UNIT_TO_HA, EntityCategory, SensorDeviceClass, SensorMeta, SensorStateClass
 from ...can_profiles.loader import CANProfile
 from ..base import ProtocolDiscoveredSignal, is_all_ff_sample
 from .database import PGN_DATABASE, SPN_DATABASE
@@ -102,7 +102,6 @@ _NETWORK_PGN_NAMES = NETWORK_PGNS
 # When sources disagree, the port-level lamp shows the most severe state
 _LAMP_SEVERITY: dict[str, int] = {"Active": 3, "Unknown": 2, "Off": 1, "Not Available": 0}
 
-_MAX_STATE_LENGTH = 255
 
 
 # SPN 190, engine speed: above zero means the engine is turning
@@ -132,8 +131,8 @@ def _describe_faults(reports: list[dict[str, Any]]) -> tuple[int, list[dict[str,
         )
     else:
         description = dm1_fault_count_text(total, " (details not decoded)")
-    if len(description) > _MAX_STATE_LENGTH:
-        description = description[: _MAX_STATE_LENGTH - 3] + "..."
+    if len(description) > MAX_STATE_LENGTH:
+        description = description[: MAX_STATE_LENGTH - 3] + "..."
     return total, decoded, description
 
 

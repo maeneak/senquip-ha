@@ -34,7 +34,7 @@ services:
       - MQTT_PORT=1883
       # Default: two devices on separate topics (realistic simulation)
       # Format: topic:scenario_file:interval_seconds (comma-separated for multiple)
-      - PUBLISH_STREAMS=senquip/HE8EV12LF/data:scenarios/device_he8ev12lf.json:5,senquip/HD2EKH27F/data:scenarios/device_hd2ekh27f.json:5
+      - PUBLISH_STREAMS=senquip/DEMOSTBD1/data:scenarios/device_starboard.json:5,senquip/DEMOPORT1/data:scenarios/device_port.json:5
     volumes:
       - ./mqtt-publisher/scenarios:/app/scenarios
     restart: unless-stopped

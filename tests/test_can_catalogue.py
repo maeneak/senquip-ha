@@ -211,7 +211,7 @@ def _coordinator(port_configs: dict[str, PortConfig] | None = None) -> SenquipDa
     configs = port_configs or build_default_port_configs({"internal": True, "can1": True})
     entry = ConfigEntry(
         data={
-            CONF_DEVICE_ID: "HE8EV12LF",
+            CONF_DEVICE_ID: "DEMOSTBD1",
             CONF_SELECTED_SIGNALS: ["internal.main.vin"],
             CONF_PORT_CONFIGS: serialize_port_configs(configs),
         }
@@ -228,7 +228,7 @@ class TestCoordinator:
         coordinator = _coordinator()  # CAN2 not set up
         coordinator._handle_message(_message(PAYLOAD_CAN2_ON))
         assert coordinator.can_catalogue.ports() == ["can1", "can2"]
-        key = can_catalogue_store_key("HE8EV12LF")
+        key = can_catalogue_store_key("DEMOSTBD1")
         assert key not in Store.saved  # delayed
         coordinator._catalogue_store.flush()
         assert set(Store.saved[key]["ports"]) == {"can1", "can2"}
@@ -250,12 +250,12 @@ class TestCoordinator:
         old = CANFrameCatalogue()
         old.record("can1", [ET1], datetime.now(timezone.utc) - MAX_FRAME_AGE - timedelta(days=1))
         old.record("can2", [EEC1], datetime.now(timezone.utc))
-        Store.saved[can_catalogue_store_key("HE8EV12LF")] = old.as_dict()
+        Store.saved[can_catalogue_store_key("DEMOSTBD1")] = old.as_dict()
         coordinator = _coordinator()
         asyncio.run(coordinator.async_load_can_catalogue())
         assert coordinator.can_catalogue.ports() == ["can2"]
 
-        Store.saved[can_catalogue_store_key("HE8EV12LF")] = {"format": "nonsense"}
+        Store.saved[can_catalogue_store_key("DEMOSTBD1")] = {"format": "nonsense"}
         coordinator = _coordinator()
         asyncio.run(coordinator.async_load_can_catalogue())
         assert coordinator.can_catalogue.ports() == []
@@ -268,13 +268,13 @@ class TestCoordinator:
     def test_unload_writes_at_once(self):
         coordinator = _coordinator()
         coordinator._handle_message(_message(PAYLOAD_CAN2_ON))
-        entry = ConfigEntry(data={CONF_DEVICE_ID: "HE8EV12LF"})
+        entry = ConfigEntry(data={CONF_DEVICE_ID: "DEMOSTBD1"})
         hass = SimpleNamespace(
             data={DOMAIN: {entry.entry_id: coordinator}},
             config_entries=SimpleNamespace(async_unload_platforms=AsyncMock(return_value=True)),
         )
         assert asyncio.run(async_unload_entry(hass, entry)) is True
-        key = can_catalogue_store_key("HE8EV12LF")
+        key = can_catalogue_store_key("DEMOSTBD1")
         assert set(Store.saved[key]["ports"]) == {"can1", "can2"}
         # Nothing left pending to land after a reload or removal
         coordinator._catalogue_store.flush()
@@ -283,9 +283,9 @@ class TestCoordinator:
         assert key not in Store.saved
 
     def test_remove_entry_deletes_history(self):
-        Store.saved[can_catalogue_store_key("HE8EV12LF")] = {"format": 1, "ports": {}}
+        Store.saved[can_catalogue_store_key("DEMOSTBD1")] = {"format": 1, "ports": {}}
         Store.saved[can_catalogue_store_key("other")] = {"format": 1, "ports": {}}
-        asyncio.run(async_remove_entry(MagicMock(), ConfigEntry(data={CONF_DEVICE_ID: "HE8EV12LF"})))
+        asyncio.run(async_remove_entry(MagicMock(), ConfigEntry(data={CONF_DEVICE_ID: "DEMOSTBD1"})))
         assert list(Store.saved) == [can_catalogue_store_key("other")]
 
 
@@ -501,13 +501,13 @@ def test_steady_changes_do_not_postpone_the_save():
     """HA restarts a delayed save's timer per call: schedule only once."""
     coordinator = _coordinator()
     for can_id in range(5):
-        coordinator._handle_message(_message({"deviceid": "HE8EV12LF", "can1": [{"id": can_id, "data": "01"}]}))
+        coordinator._handle_message(_message({"deviceid": "DEMOSTBD1", "can1": [{"id": can_id, "data": "01"}]}))
     assert coordinator._catalogue_store.save_calls == 1
     coordinator._catalogue_store.flush()  # the write lets the next change schedule again
-    coordinator._handle_message(_message({"deviceid": "HE8EV12LF", "can1": [{"id": 99, "data": "01"}]}))
+    coordinator._handle_message(_message({"deviceid": "DEMOSTBD1", "can1": [{"id": 99, "data": "01"}]}))
     assert coordinator._catalogue_store.save_calls == 2
     asyncio.run(coordinator.async_save_can_catalogue())
-    coordinator._handle_message(_message({"deviceid": "HE8EV12LF", "can1": [{"id": 100, "data": "01"}]}))
+    coordinator._handle_message(_message({"deviceid": "DEMOSTBD1", "can1": [{"id": 100, "data": "01"}]}))
     assert coordinator._catalogue_store.save_calls == 3
 
 
@@ -516,7 +516,7 @@ def test_pruned_while_running():
     now = datetime.now(timezone.utc)
     coordinator.can_catalogue.record("can2", [EEC1], now - MAX_FRAME_AGE - timedelta(days=1))
     coordinator._catalogue_pruned_at = now - timedelta(hours=2)
-    coordinator._handle_message(_message({"deviceid": "HE8EV12LF", "vin": 28.2}))
+    coordinator._handle_message(_message({"deviceid": "DEMOSTBD1", "vin": 28.2}))
     assert coordinator.can_catalogue.ports() == []
 
 

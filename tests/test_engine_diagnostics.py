@@ -196,7 +196,7 @@ class TestFaultTransitions:
 
 def _coordinator(profiles=("man_d2862.json",)):
     entry = ConfigEntry(data={
-        "device_id": "HE8EV12LF",
+        "device_id": "DEMOSTBD1",
         "device_name": "Starboard Senquip Quad",
         "mqtt_topic": "senquip/quad/stbd/json",
         "selected_signals": ["can.can2.j1939.dm1.active_fault"],
@@ -209,7 +209,7 @@ def _coordinator(profiles=("man_d2862.json",)):
 
 
 def _dm1_payload(data):
-    return {"deviceid": "HE8EV12LF", "can2": [{"id": 0x18FECA00, "data": data}]}
+    return {"deviceid": "DEMOSTBD1", "can2": [{"id": 0x18FECA00, "data": data}]}
 
 
 def _fired(coord):
@@ -221,7 +221,7 @@ def _fired(coord):
 class TestFaultEvents:
     def test_events_fired_on_raise_and_clear(self):
         coord = _coordinator()
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         sensor.entity_id = "sensor.d2862_le466_starboard_dm1_fault_history"
 
         coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
@@ -231,7 +231,7 @@ class TestFaultEvents:
         assert raised["spn"] == 520202 and raised["fmi"] == 14
         assert raised["description"].startswith("SPN 520202: Engine Start Prevented")
         assert raised["lamps"] == ["Red Stop"]
-        assert raised["senquip_id"] == "HE8EV12LF"
+        assert raised["senquip_id"] == "DEMOSTBD1"
         assert raised["port"] == "can2"
         assert raised["device_name"] == "Starboard Senquip Quad"
         assert raised["entity_id"] == "sensor.d2862_le466_starboard_dm1_fault_history"
@@ -246,7 +246,7 @@ class TestFaultEvents:
 
     def test_event_uses_registry_device_name(self, monkeypatch):
         coord = _coordinator()
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         sensor.registry_entry = MagicMock(device_id="abc123")
         monkeypatch.setitem(
             DEVICE_REGISTRY.devices, "abc123",
@@ -260,7 +260,7 @@ class TestFaultEvents:
 
     def test_event_falls_back_to_registry_name(self, monkeypatch):
         coord = _coordinator()
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         sensor.registry_entry = MagicMock(device_id="abc123")
         monkeypatch.setitem(
             DEVICE_REGISTRY.devices, "abc123", SimpleNamespace(name_by_user=None, name="Senquip CAN 2"),
@@ -272,7 +272,7 @@ class TestFaultEvents:
     def test_state_written_before_event(self):
         """Automations triggered by the event must see the updated log."""
         coord = _coordinator()
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         writes_at_fire = []
         coord.hass.bus.async_fire.side_effect = lambda *a: writes_at_fire.append(sensor.state_writes)
         coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
@@ -282,7 +282,7 @@ class TestFaultEvents:
     def test_event_without_registry_entry_has_no_device_id(self):
         """Without a registry entry the config entry's device name is used."""
         coord = _coordinator()
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
         sensor._handle_coordinator_update()
         assert _fired(coord)[0]["device_id"] is None
@@ -290,7 +290,7 @@ class TestFaultEvents:
     def test_pending_payload_at_startup_fires_event(self):
         coord = _coordinator()
         coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         asyncio.run(sensor.async_added_to_hass())
         assert [e["status"] for e in _fired(coord)] == ["active"]
 
@@ -321,12 +321,12 @@ LOG_V070 = {"entries": [
     _entry(0, None, None, "3 Active Faults (details not decoded)"),
     _entry(3, 110, 0, "SPN 110: Engine Coolant Temperature (FMI 0: Data Valid - Above Normal Range)"),
 ]}
-STORE_KEY = fault_history_store_key("HE8EV12LF", "can2")
-LEGACY_KEY = legacy_fault_history_store_key("HE8EV12LF", "can2")
+STORE_KEY = fault_history_store_key("DEMOSTBD1", "can2")
+LEGACY_KEY = legacy_fault_history_store_key("DEMOSTBD1", "can2")
 
 
 def _load_sensor(coord):
-    sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+    sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
     asyncio.run(sensor.async_added_to_hass())
     return sensor
 
@@ -401,7 +401,7 @@ class TestBigEndianLogCorrection:
             _entry(3, 225280, 0, "SPN 225280: Unknown SPN 225280"),
         ]}
         coord = _coordinator()
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         sensor._stub_last_extra_data = MagicMock(as_dict=MagicMock(return_value=log_v060))
         asyncio.run(sensor.async_added_to_hass())
         by_source = {e["source_address"]: e for e in sensor.extra_state_attributes["faults"]}
@@ -429,7 +429,7 @@ class TestBigEndianLogCorrection:
     def test_startup_event_after_state_written(self):
         coord = _coordinator()
         coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "HE8EV12LF", "Starboard Senquip Quad")
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         writes_at_fire = []
         coord.hass.bus.async_fire.side_effect = lambda *a: writes_at_fire.append(sensor.state_writes)
         asyncio.run(sensor.async_added_to_hass())

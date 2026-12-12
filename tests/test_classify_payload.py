@@ -8,7 +8,7 @@ from custom_components.senquip.const import PortConfig, build_default_port_confi
 
 
 EXAMPLE_PAYLOAD = {
-    "deviceid": "HE8EV12LF",
+    "deviceid": "DEMOSTBD1",
     "vsys": 4.17,
     "vin": 28.27,
     "ambient": 38.45,

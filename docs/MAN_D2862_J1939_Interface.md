@@ -24,7 +24,7 @@
 | 18.2.4 | 65175 | TC5 | Turbocharger Info 5 | `0x18FE9727` | 500 ms | 8 |
 | 18.2.5 | 65262 | ET1 | Engine Temperature | `0x18FEEE27` | 1000 ms | 8 |
 | 18.2.6 | 65263 | EFL/P | Fluid Level Pressure | `0x18FEEF27` | 50 ms | 8 |
-| 18.2.7 | 65269 | IC1 | Intake/Exhaust Conditions | `0x18FEF627` | 500 ms | 8 |
+| 18.2.7 | 65270 | IC1 | Intake/Exhaust Conditions | `0x18FEF627` | 500 ms | 8 |
 | 18.2.8 | 65271 | VEP1 | Engine Electrical Power | `0x18FEF727` | 1000 ms | 8 |
 | 18.2.9 | 65110 | AT1T1 | Exhaust Fluid Tank | `0x18FE5627` | 1000 ms | 8 |
 | 18.2.10 | 65272 | TF | Transmission Fluids | `0x18FEF827` | 1000 ms | 8 |
@@ -90,10 +90,10 @@
 | 3 | 98 | Engine Oil Level | 0.4%/bit | 0 | % | 0–100 | MAN PDF mis-labels as "SPN 94" — should be SPN 98 |
 | 4 | 100 | Engine Oil Pressure | 40 mbar/bit | 0 | mbar | 0–10000 | |
 | 5–6 | — | Engine Crankcase Pressure | — | — | — | — | Not supported (0xFFFF) |
-| 7 | 109 | Engine Coolant Pressure | 10 mbar/bit | 0 | mbar | 0–5000 | |
+| 7 | 109 | Engine Coolant Pressure | 10 mbar/bit | 0 | mbar | 0–5000 | PDF contradicts itself: 10 mbar/bit reaches 2.5 bar, not the stated 5 bar. The decoder uses the J1939 scale, 2 kPa/bit (20 mbar/bit), which fits the range. Not yet checked against the engine display |
 | 8 | 111 | Engine Coolant Level | 0.4%/bit | 0 | % | 0–100 | Binary: 0%=low, 100%=OK |
 
-### 18.2.7 — IC1 (PGN 65269) `0x18FEF627`
+### 18.2.7 — IC1 (PGN 65270) `0x18FEF627`
 
 | Byte | SPN | Name | Resolution | Offset | Unit | Range |
 |------|-----|------|------------|--------|------|-------|
@@ -129,11 +129,11 @@
 | 1 | — | — | — | — | — | — | Not supported (0xFF) |
 | 2 | 124 | Transmission Oil Level | 0.4%/bit | 0 | % | 0–100 | Binary: 0%=low, 100%=OK |
 | 3 | 126 | Trans Filter Diff Pressure | 20 mbar/bit | 0 | mbar | 0–5000 | **MAN uses 20 mbar/bit; standard J1939 uses 2 kPa/bit (=20 mbar/bit, same)** |
-| 4 | 127 | Transmission Oil Pressure | 160 mbar/bit | 0 | mbar | 0–40000 | **MAN uses 160 mbar/bit; standard J1939 uses 4 kPa/bit (=40 mbar/bit, different!)** |
+| 4 | 127 | Transmission Oil Pressure | 160 mbar/bit | 0 | mbar | 0–40000 | Same as J1939 (16 kPa/bit). The PDF lists it under byte 3; live frames carry it in byte 4 |
 | 5–6 | 177 | Transmission Oil Temp | 0.03125°C/bit | -273°C | °C | -273–1735 | MAN shows byte 4 but specifies 0.03125°C (16-bit) — PDF may have typo; treat as bytes 5–6 |
 | 7–8 | — | — | — | — | — | — | Not supported (0xFFFF) |
 
-> **Note on TF SPN 127**: MAN specifies 160 mbar/bit (=16 kPa/bit), but standard J1939 says 4 kPa/bit. These differ by 4×. The `man_d2862.json` profile may need to override SPN 127 resolution. Verify with live data.
+> **Note on TF SPN 127**: the base table decoded this at 4 kPa/bit, the engine oil pressure scale, up to 0.12.0, so the gearbox read a quarter of its pressure (4.6 bar for about 18 bar). MAN and J1939 both give 16 kPa/bit. Live frames at 1,850 rpm in gear carry 114–115 in byte 4: 18.2–18.4 bar. At idle out of gear they carry 30: 4.8 bar.
 
 ### 18.2.11 — TD (PGN 65254) `0x18FEE627`
 
@@ -352,7 +352,9 @@ All faults transmit with `FMI=2` for sensor failure OR the FMI listed under Warn
 | 65271 (VEP1) | Battery voltage byte position | Bytes 5–6 (SPN 168); bytes 7–8 are SPN 158 | PDF: bytes 5–6. **Live engines: bytes 7–8** | Yes (profile reads bytes 7–8 as SPN 168) |
 | 65257 (LFC) | SPN 182 / 250 byte positions | 182 in bytes 1–4, 250 in bytes 5–8 | Same as standard | No (the base table had the two swapped up to 0.11.1) |
 | 65254 (TD) | SPN 963 (Month) / 962 (Day) bytes | Month in byte 4, Day in byte 5 | Same as standard | No (the base table had the two swapped up to 0.11.1) |
-| 65272 (TF) | SPN 127 resolution | 4 kPa/bit | **160 mbar/bit (16 kPa/bit)** | Maybe — verify |
+| 65272 (TF) | SPN 127 resolution | 16 kPa/bit | 160 mbar/bit, the same | No (the base table had 4 kPa/bit up to 0.12.0) |
+| 65270 (IC1) | SPN 81 resolution | 0.5 kPa/bit | 5 mbar/bit, the same | No (the base table had 2 kPa/bit up to 0.12.0) |
+| 65263 (EFL/P) | SPN 109 resolution | 2 kPa/bit | PDF: 10 mbar/bit with a 0–5 bar range, which do not agree | Not known. The decoder uses 2 kPa/bit |
 | 65226 (DM1) | SPN byte order in DTC | Little-endian | PDF example big-endian; **live engines little-endian** | No (resolved 2026-11-27) |
 | 65308 | Entire PGN | Not in standard | **MAN-proprietary** | Profile-only |
 

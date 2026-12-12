@@ -9,10 +9,12 @@ Made on 2026-12-11:
 - **Minimum Home Assistant version:** 2026.11, from phase 3 onward. Until then the integration keeps working on 2024.8.
 - **"Device Active" sensor:** becomes "Running" and is on while engine speed is above zero.
 - **Distribution:** stay a custom repository. No catalogue listing.
+- **Repository visibility:** stays public, with the private data removed from the files. Earlier commits are left as they are.
 
-Still open:
+Made on 2026-12-12:
 
-- **Repository visibility.** The repository holds a real diagnostics download, raw example payloads and a manufacturer's interface document. Either the repository goes private, or those files are removed. A private repository cannot be installed or updated through the Marketplace, so updates would be copied to the Home Assistant host by hand.
+- **Third-party documents:** they stay. The repository holds a manufacturer's interface document (the PDF and its transcription in `docs/`), copies of two Senquip manual pages and a short extract of the SAE J1939 tables. None is private data.
+- **Defects found on the way:** fixed when found, in the branch being worked on. They are not put on a list for later.
 
 ## How to work through it
 
@@ -33,19 +35,30 @@ Fixes to what the sensors report. No change to setup data or entity identity.
 - [x] **Unload order.** Stop the coordinator only after the platforms have unloaded.
 - [x] **"Running" sensor.** Replace the "Device Active" logic, which today equals the port connectivity sensor, with engine speed above zero. A port that reports no engine speed keeps the present meaning: on while it has data. The unique ID stays the same.
 
+Added in 0.12.1:
+
+- [x] **Transmission oil pressure scale.** The gearbox read 4.6 bar where the engine display shows about 16. The base table decoded SPN 127 at 4 kPa per bit, the engine oil pressure scale, where J1939 and the engine maker give 16. The same frames now read about 18 bar; the difference from the display is not explained yet. Two more errors turned up when the rest of the table was compared with the maker's document: particulate trap inlet pressure (SPN 81) had the wrong scale, and exhaust gas temperature (SPN 173) was read one byte early. Neither is sent on the installation the table was checked against.
+- [x] **A text value broke its sensor.** A payload value that is text got a sensor with a numeric state class, unless it was one of the known ones (IP address, device state). Home Assistant refused the state, so the sensor stayed unavailable and an error was logged on every payload. On 2024.8.3 the error also left the message handler and ended that payload's update early; 2026.12.2 logged it per sensor and carried on. Found while running the diagnostics download in a real core with a text parameter selected. A value with no description now shows text until a number arrives; from then on it is a number sensor, and text is a gap in its readings. A sensor with a unit reports unknown for text. Text longer than a state may be is cut.
+- [x] **Found by the review of that fix,** which read the whole branch:
+  - Setup read the first item of a batched message, the oldest, where the sensors and `Configure` use the newest. It now takes the newest item that names its device.
+  - A Senquip clock set back by less than a day stopped the publish interval from being measured until the clock caught up. The third payload in a row behind the reference now moves it.
+  - An item of a CAN frame list that is no frame made the decoders raise, which ended the handling of that payload. The list is filtered once, in `payloads.can_frames`.
+  - The diagnostics download replaced the word "unknown" everywhere when that was the entry's device ID, as it is for entries set up before 0.12.0 without one.
+  - Not changed: a Senquip that publishes less often than every five minutes still shows offline between its first messages after a restart. Keeping the measured interval over a restart would fix it.
+
 Investigated and not planned:
 
 - **Grace period for a CAN port missing from one payload.** The review suggested one. About 3,000 captured payloads with engines running contain no single-payload gap; every gap was a real power-down or a Senquip outage. A grace period would only delay the moment sensors go unavailable. Revisit if a capture ever shows a single-payload gap.
 
 ## Phase 2: safe to publish
 
-- [ ] **Redact the diagnostics download.** Device ID, MQTT topic, IP addresses and position.
-- [ ] **Repository contents.** Settle the visibility question above, then remove what should not be public.
-- [ ] **Licence file.** The README says MIT; there is no licence file.
-- [ ] **Manifest.** Add `issue_tracker` and `integration_type`, and point `documentation` at this repository.
-- [ ] **`hacs.json`.** Drop the keys the Marketplace no longer reads (`domains`, `iot_class`, `render_readme`).
-- [ ] **Remove `strings.json`.** A custom integration is read only from `translations/en.json`.
-- [ ] **Brand icon** in `custom_components/senquip/brand/`.
+- [x] **Redact the diagnostics download.** Device ID, MQTT topic, addresses and position. Also the content of CAN messages that identify an engine, an ECU or a vessel or give a position, and all multi-packet data.
+- [x] **Repository contents.** The diagnostics download and the raw payloads are removed. Real device IDs and addresses in the tests and the dev tools are replaced with made-up ones. The third-party documents stay, see the decisions.
+- [x] **Licence file.** The README says MIT; there is no licence file.
+- [x] **Manifest.** Add `issue_tracker` and `integration_type`, and point `documentation` at this repository.
+- [x] **`hacs.json`.** Drop the keys the Marketplace no longer reads (`domains`, `iot_class`, `render_readme`).
+- [x] **Remove `strings.json`.** A custom integration is read only from `translations/en.json`.
+- [x] **Brand icon** in `custom_components/senquip/brand/`.
 - [ ] **Repository description and topics,** then add the HACS validation action to the checks.
 - [ ] **First tagged release.** The tag matches the manifest version and carries release notes. Move the change history out of the README into the releases.
 
@@ -80,6 +93,7 @@ Unique IDs do not change in this phase, so entity IDs and history are kept.
 - **Custom profiles outside the integration folder,** which an update replaces.
 - **Repair notices** for problems the user can fix, such as a profile that fails to load.
 - **Discovery from the MQTT topic,** if a common topic pattern exists.
+- **Check the base J1939 table against a reference.** Three errors were found by comparing it with one engine maker's document, so signals that document does not cover are unchecked. Known doubts: the labels and positions of SPN 29 and SPN 2970 in EEC2, and engine coolant pressure (SPN 109), where the maker's document gives a scale that does not fit its own range.
 
 ## Known limits
 

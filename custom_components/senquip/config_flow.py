@@ -48,7 +48,7 @@ from .const import (
     deserialize_port_configs,
     serialize_port_configs,
 )
-from .payloads import own_payload
+from .payloads import can_frames, has_device_id, newest_payload, own_payload
 from .signal_keys import normalize_selected_signals
 
 _LOGGER = logging.getLogger(__name__)
@@ -167,7 +167,7 @@ def _classify_payload(
             protocol, decoder, profile_errors = protocol_decoder
             for err_msg in profile_errors:
                 _LOGGER.warning("Port %s: %s", key, err_msg)
-            signals = protocol.discover_signals(value, key, decoder)
+            signals = protocol.discover_signals(can_frames(value), key, decoder)
             discovered[key.upper()] = [
                 DiscoveredSignal(
                     key=signal.key,
@@ -297,9 +297,8 @@ def _with_cached_frames(
     """
     merged = dict(payload)
     for port_id, frames in cached_frames.items():
-        live = payload.get(port_id)
-        live_frames = live if isinstance(live, list) else []
-        live_ids = {frame.get("id") for frame in live_frames if isinstance(frame, dict)}
+        live_frames = can_frames(payload.get(port_id))
+        live_ids = {frame["id"] for frame in live_frames}
         extra = [frame for frame in frames if frame["id"] not in live_ids]
         if extra:
             merged[port_id] = [*live_frames, *extra]
@@ -334,7 +333,7 @@ def _recorded_signal_times(
         live_samples = (
             {
                 signal.key: signal.sample_value
-                for signal in protocol.discover_signals(live, port_id, decoder)
+                for signal in protocol.discover_signals(can_frames(live), port_id, decoder)
             }
             if isinstance(live, list)
             else {}
@@ -870,24 +869,17 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
         )
 
     async def _async_discover(self) -> None:
-        raw_payload = await _async_wait_for_payload(self.hass, self._mqtt_topic)
-        if isinstance(raw_payload, list):
-            device_payload = raw_payload[0] if raw_payload else None
-        else:
-            device_payload = raw_payload
-        if not isinstance(device_payload, dict):
+        device_payload = newest_payload(
+            await _async_wait_for_payload(self.hass, self._mqtt_topic)
+        )
+        if device_payload is None:
             raise _DiscoveryError("invalid_payload")
 
         # The device ID is the entry's unique ID: without one, two Senquips
         # could not be told apart
-        device_id = device_payload.get("deviceid")
-        if (
-            isinstance(device_id, bool)
-            or not isinstance(device_id, (str, int))
-            or not str(device_id).strip()
-        ):
+        if not has_device_id(device_payload):
             raise _DiscoveryError("no_device_id")
-        self._device_id = str(device_id)
+        self._device_id = str(device_payload["deviceid"])
 
         self._device_payload = device_payload
         active_ports = _detect_active_ports(device_payload)

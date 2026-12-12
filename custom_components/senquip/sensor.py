@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from . import SenquipDataCoordinator
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
@@ -28,6 +29,7 @@ from .const import (
     DOMAIN,
     EVENT_DM1_FAULT,
     KNOWN_INTERNAL_SENSORS,
+    MAX_STATE_LENGTH,
     SensorMeta,
 )
 from .device import signal_device_info
@@ -72,6 +74,18 @@ def _resolve_sensor_meta(sensor_key: str, coordinator: SenquipDataCoordinator) -
         return protocol.resolve_signal_meta(sensor_key, decoder)
 
     return SensorMeta(name=sensor_key)
+
+
+def _is_text(value: Any) -> bool:
+    """Return whether a value is text that Home Assistant cannot take as a number."""
+    if not isinstance(value, str):
+        return False
+    if len(value) > MAX_STATE_LENGTH:
+        return True
+    try:
+        return not math.isfinite(float(value))
+    except ValueError:
+        return True
 
 
 async def async_setup_entry(
@@ -138,8 +152,21 @@ class SenquipSensorEntity(CoordinatorEntity, SensorEntity):
 
         if sensor_meta.device_class is not None:
             self._attr_device_class = sensor_meta.device_class
-        if sensor_meta.state_class is not None:
-            self._attr_state_class = sensor_meta.state_class
+        self._state_class = sensor_meta.state_class
+        # Whether the value is a number. Home Assistant expects one from a
+        # sensor with a unit or a measuring device class. A sensor with
+        # neither and no state class is text. One with only a state class is
+        # not settled (None) until a number arrives: a payload value the
+        # integration has no description for gets that state class, because
+        # most are numbers and nothing says so beforehand
+        self._is_number: bool | None = None
+        if sensor_meta.unit is not None or sensor_meta.device_class not in (
+            None,
+            SensorDeviceClass.ENUM,
+        ):
+            self._is_number = True
+        elif sensor_meta.state_class is None:
+            self._is_number = False
         if sensor_meta.unit is not None:
             self._attr_native_unit_of_measurement = sensor_meta.unit
         if sensor_meta.entity_category is not None:
@@ -166,12 +193,44 @@ class SenquipSensorEntity(CoordinatorEntity, SensorEntity):
                     return False
         return True
 
-    @property
-    def native_value(self) -> StateType:
-        """Return current sensor value from coordinator data."""
+    def _latest_value(self) -> StateType:
+        """Return the value in the latest data, settling a sensor that gets a number."""
         if self.coordinator.data is None:
             return None
-        return self.coordinator.data.get(self._sensor_key)
+        value = self.coordinator.data.get(self._sensor_key)
+        if self._is_number is None and value is not None and not _is_text(value):
+            self._is_number = True
+        return value
+
+    @property
+    def state_class(self) -> SensorStateClass | None:
+        """Return the state class, or none while an unsettled sensor shows text.
+
+        Home Assistant refuses a text state from a sensor that has a state
+        class. Once a number has arrived the sensor keeps its state class and
+        text is a gap in its readings, so the state class changes at most
+        twice in the life of the entity.
+        """
+        value = self._latest_value()
+        if self._is_number is None and _is_text(value):
+            return None
+        return self._state_class
+
+    @property
+    def native_value(self) -> StateType:
+        """Return current sensor value from coordinator data.
+
+        Text on a number sensor is reported as unknown. Home Assistant
+        refuses a state longer than MAX_STATE_LENGTH, so longer text is cut.
+        """
+        value = self._latest_value()
+        if not isinstance(value, str):
+            return value
+        if self._is_number and _is_text(value):
+            return None
+        if len(value) > MAX_STATE_LENGTH:
+            return value[: MAX_STATE_LENGTH - 3] + "..."
+        return value
 
 
 

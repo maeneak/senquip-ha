@@ -47,6 +47,7 @@ from .const import (
     DOMAIN,
     HELD_TOTAL_RISES,
     KNOWN_INTERNAL_SENSORS,
+    PAYLOAD_CLOCK_BEHIND,
     PAYLOAD_CLOCK_RESET,
     PLATFORMS,
     PUBLISH_INTERVAL_SAMPLES,
@@ -71,7 +72,7 @@ from .migrations import (
     unique_id_moves_store_key,
     vep1_signal_moves,
 )
-from .payloads import own_payload, payload_ts
+from .payloads import can_frames, own_payload, payload_ts
 from .signal_keys import LEGACY_SELECTED_SENSORS_KEY, normalize_selected_signals
 
 _LOGGER = logging.getLogger(__name__)
@@ -139,6 +140,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._publish_intervals: deque[float] = deque(maxlen=PUBLISH_INTERVAL_SAMPLES)
         self._last_payload_ts: float | None = None
         self._last_payload_received: float | None = None
+        self._payloads_behind = 0
         # Device IDs of other Senquips seen on this topic, each logged once
         self._foreign_device_ids: set[str] = set()
         # Last accepted value of each running total. Kept while its port is
@@ -318,7 +320,10 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Uses the payloads' own ``ts`` when both carry one, so a backlog sent
         in a burst still shows the real interval; otherwise the arrival time.
         A payload older than the previous one (an old message delivered
-        again) adds no interval and does not move the reference back.
+        again) adds no interval and does not move the reference back. One
+        that is more than PAYLOAD_CLOCK_RESET older, or the
+        PAYLOAD_CLOCK_BEHIND-th in a row, does: the Senquip's clock was set
+        back, and no interval could be measured until it caught up.
         """
         received = time.monotonic()
         ts = payload_ts(payload)
@@ -331,8 +336,16 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             interval = 0.0
         if interval > 0:
             self._publish_intervals.append(interval)
-        if ts is None or last_ts is None or ts > last_ts or last_ts - ts > PAYLOAD_CLOCK_RESET:
+        behind = ts is not None and last_ts is not None and ts < last_ts
+        if behind:
+            self._payloads_behind += 1
+        if (
+            not behind
+            or last_ts - ts > PAYLOAD_CLOCK_RESET
+            or self._payloads_behind >= PAYLOAD_CLOCK_BEHIND
+        ):
             self._last_payload_ts = ts
+            self._payloads_behind = 0
         self._last_payload_received = received
 
     def _own_payload(self, message: Any) -> dict[str, Any] | None:
@@ -595,8 +608,9 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if runtime is None:
                     continue
                 protocol, decoder = runtime
+                frames = can_frames(value)
                 port_values, port_diag, port_has_valid_data = protocol.decode_runtime(
-                    value,
+                    frames,
                     key,
                     self._selected,
                     decoder,
@@ -604,7 +618,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 data.update(port_values)
                 self._can_port_available[key] = port_has_valid_data
                 if port_has_valid_data:
-                    self._note_engine_speed(key, protocol, value, decoder)
+                    self._note_engine_speed(key, protocol, frames, decoder)
                 else:
                     protocol.reset_runtime_state(decoder)
                     self._engine_turning.pop(key, None)
