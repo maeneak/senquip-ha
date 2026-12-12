@@ -30,9 +30,9 @@ jobs:
       - run: pip install -r requirements_test.txt
       - run: pytest tests/
 
-  # Checks the repository as HACS sees it on GitHub: the latest release, or
-  # the default branch while there is none. In a pull request it therefore
-  # reports on what is already published, not on the change
+  # Checks what HACS requires of the repository. The files are read from the
+  # branch being checked. The description, the topics and the issue tracker
+  # are read from GitHub as they are set at that moment
   hacs:
     name: HACS
     runs-on: ubuntu-latest
