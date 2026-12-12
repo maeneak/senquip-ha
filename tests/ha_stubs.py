@@ -237,7 +237,7 @@ def entity_registry_async_get(hass):
     return ENTITY_REGISTRY
 
 
-class AddEntitiesCallback:
+class AddConfigEntryEntitiesCallback:
     pass
 
 
@@ -389,8 +389,22 @@ class ConfigFlow:
 
 
 class OptionsFlow:
-    def __init__(self, *args, **kwargs):
+    """Stub options flow.
+
+    As in Home Assistant, it is built without its entry: it gets the entry
+    ID as ``handler`` and looks the entry up through ``hass.config_entries``.
+    """
+
+    handler = None
+
+    def __init__(self):
         self.hass = None
+
+    @property
+    def config_entry(self):
+        if self.hass is None:
+            raise ValueError("The config entry is not available during initialisation")
+        return self.hass.config_entries.async_get_known_entry(self.handler)
 
     def async_show_form(self, **kwargs):
         return kwargs
@@ -403,6 +417,33 @@ class OptionsFlow:
 
     def async_create_entry(self, **kwargs):
         return kwargs
+
+
+def start_options_flow(flow_class, entry, hass=None):
+    """Create an options flow for an entry the way Home Assistant does.
+
+    ``hass`` may be any object; it is given the entry lookup the flow uses.
+    The flow then reads the entry as its first step does, so a test can go
+    to a later step directly.
+    """
+    hass = SimpleNamespace() if hass is None else hass
+    if not hasattr(hass, "config_entries"):
+        hass.config_entries = SimpleNamespace()
+    entry_id = getattr(entry, "entry_id", "test_entry")
+
+    def known_entry(wanted):
+        assert wanted == entry_id
+        return entry
+
+    hass.config_entries.async_get_known_entry = known_entry
+    flow = flow_class()
+    flow.hass = hass
+    flow.handler = entry_id
+    flow._read_entry()
+    return flow
+
+
+ConfigFlowResult = dict
 
 
 # ---------------------------------------------------------------------------
@@ -421,8 +462,6 @@ class HomeAssistant:
 # ---------------------------------------------------------------------------
 # homeassistant.data_entry_flow
 # ---------------------------------------------------------------------------
-
-FlowResult = dict
 
 
 class section:  # noqa: N801 - mirrors homeassistant.data_entry_flow.section

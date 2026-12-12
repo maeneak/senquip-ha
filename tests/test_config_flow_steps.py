@@ -12,6 +12,7 @@ from custom_components.senquip.config_flow import (
 )
 from custom_components.senquip.const import build_default_port_configs
 from custom_components.senquip.signal_keys import LEGACY_SELECTED_SENSORS_KEY
+from tests.ha_stubs import start_options_flow
 
 
 def test_configure_ports_shows_active_can_fields():
@@ -74,7 +75,7 @@ def test_options_select_signals_defaults_match_legacy_selected_keys():
                 ]
             }
 
-    flow = SenquipOptionsFlow(_Entry())
+    flow = start_options_flow(SenquipOptionsFlow, _Entry())
     flow._discovered_signals = {
         "Internal": [
             DiscoveredSignal(
@@ -116,4 +117,4 @@ def test_options_select_signals_defaults_match_legacy_selected_keys():
         result = asyncio.run(flow.async_step_select_signals())
 
     assert result["step_id"] == "select_signals"
-    normalize.assert_called_once_with(flow._config_entry.data)
+    normalize.assert_called_once_with(flow.config_entry.data)

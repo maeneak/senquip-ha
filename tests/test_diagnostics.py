@@ -41,11 +41,6 @@ class _CoordinatorStub:
         self.data = data
 
 
-class _HassStub:
-    def __init__(self, coordinator, entry_id: str):
-        self.data = {DOMAIN: {entry_id: coordinator}}
-
-
 def test_diagnostics_frame_cap_keeps_total_counts():
     entry = ConfigEntry(
         data={
@@ -74,11 +69,11 @@ def test_diagnostics_frame_cap_keeps_total_counts():
         },
         data={"internal.main.vin": 28.1},
     )
-    hass = _HassStub(coordinator, entry.entry_id)
+    entry.runtime_data = coordinator
 
     loop = asyncio.new_event_loop()
     try:
-        result = loop.run_until_complete(async_get_config_entry_diagnostics(hass, entry))
+        result = loop.run_until_complete(async_get_config_entry_diagnostics(None, entry))
     finally:
         loop.close()
 
@@ -144,11 +139,10 @@ HIDDEN_MESSAGES = [
 
 def _run(coordinator, entry_data):
     entry = ConfigEntry(data=entry_data, entry_id="entry1")
+    entry.runtime_data = coordinator
     loop = asyncio.new_event_loop()
     try:
-        return loop.run_until_complete(
-            async_get_config_entry_diagnostics(_HassStub(coordinator, entry.entry_id), entry)
-        )
+        return loop.run_until_complete(async_get_config_entry_diagnostics(None, entry))
     finally:
         loop.close()
 

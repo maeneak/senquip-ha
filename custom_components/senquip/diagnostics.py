@@ -5,10 +5,12 @@ from __future__ import annotations
 import copy
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+
+if TYPE_CHECKING:
+    from . import SenquipConfigEntry
 
 from .can_catalogue import CANFrameCatalogue
 from .const import (
@@ -18,7 +20,6 @@ from .const import (
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
     DIAGNOSTICS_MAX_FRAMES,
-    DOMAIN,
     KNOWN_PORT_FAMILIES,
 )
 
@@ -139,10 +140,10 @@ _DECODED_SIGNAL_KEY = re.compile(r"can\.(?P<port>[^.]+)\.[^.]+\.spn(?P<spn>\d+)"
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: SenquipConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     can_diag = coordinator.diagnostics
     can_summary: dict[str, Any] = {}
 

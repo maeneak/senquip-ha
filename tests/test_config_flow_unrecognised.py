@@ -19,6 +19,7 @@ from custom_components.senquip.config_flow import (
     _signal_choices,
 )
 from custom_components.senquip.const import build_default_port_configs, serialize_port_configs
+from tests.ha_stubs import start_options_flow
 
 # Verbatim Cummins genset frames from the 30 Nov capture
 CAN1 = [
@@ -157,8 +158,9 @@ def test_options_flow_keeps_selected_raw_frame_ticked_and_section_open():
             "port_configs": serialize_port_configs(configs),
         },
     )
-    flow = SenquipOptionsFlow(entry)
-    flow.hass = SimpleNamespace(async_add_executor_job=None)
+    flow = start_options_flow(
+        SenquipOptionsFlow, entry, SimpleNamespace(async_add_executor_job=None)
+    )
     flow._available_profiles = {"loaded": object()}  # skip profile loading
     flow._discovered_signals = discovered
     form = asyncio.run(flow.async_step_select_signals())

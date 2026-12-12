@@ -6,37 +6,38 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from . import SenquipDataCoordinator
+    from . import SenquipConfigEntry, SenquipDataCoordinator
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
     CONF_PORT_CONFIGS,
-    DOMAIN,
     deserialize_port_configs,
 )
 from .device import base_device_info, port_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
+# The coordinator pushes every state, so there are no updates to limit
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: SenquipConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Senquip connectivity binary sensors from a config entry."""
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     device_id: str = entry.data[CONF_DEVICE_ID]
     device_name: str = entry.data[CONF_DEVICE_NAME]
     port_configs = deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS))

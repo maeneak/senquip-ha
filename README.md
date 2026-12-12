@@ -92,6 +92,8 @@ actions:
 
 ## Installation
 
+Needs Home Assistant 2026.11 or newer.
+
 ### HACS (recommended)
 
 1. Open HACS in Home Assistant.

@@ -18,6 +18,7 @@ from custom_components.senquip.config_flow import (
     _DiscoveryError,
 )
 from custom_components.senquip.const import build_default_port_configs, serialize_port_configs
+from tests.ha_stubs import start_options_flow
 
 MQTT = "custom_components.senquip.config_flow.mqtt"
 TOPIC = "senquip/one/json"
@@ -44,9 +45,7 @@ def _options_flow() -> SenquipOptionsFlow:
             ),
         },
     )
-    flow = SenquipOptionsFlow(entry)
-    flow.hass = SimpleNamespace(data={})
-    return flow
+    return start_options_flow(SenquipOptionsFlow, entry)
 
 
 def _discover(flow, *messages: str, client: bool = True) -> list[str]:
@@ -114,7 +113,11 @@ def _configure(flow, step_id: str, user_input, *messages: str, client: bool = Tr
     The manager follows a "progress done" result by calling the step it names
     with the same input again, until a step returns something else.
     """
+    known_entries = getattr(getattr(flow, "hass", None), "config_entries", None)
     flow.hass = _Hass()
+    if known_entries is not None:
+        # An options flow finds its entry through these
+        flow.hass.config_entries = known_entries
 
     async def subscribe(hass, topic, on_message, qos=0):
         for raw in messages:

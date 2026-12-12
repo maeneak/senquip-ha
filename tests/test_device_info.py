@@ -1,7 +1,8 @@
-"""Device info of the Senquip and its port sub-devices, across Home Assistant versions.
+"""Device info of the Senquip and its port sub-devices.
 
-Home Assistant 2026.8 added `via_device_id` and deprecated `via_device`. From
-2026.9 an entity that still passes `via_device` is refused when it is added
+A port sub-device links to its Senquip by `via_device_id`, the registry ID
+of the Senquip's device. The older `via_device` identifier is never passed:
+Home Assistant refuses an entity that passes it when the entity is added
 after its platform has waited for something. Seen on 2026.12.1: with DM1
 selected on both CAN ports, the second port's fault history sensor was never
 added ("Error adding entity None for domain sensor with platform senquip").
@@ -10,7 +11,6 @@ added ("Error adding entity None for domain sensor with platform senquip").
 import asyncio
 from dataclasses import KW_ONLY, dataclass
 from types import SimpleNamespace
-from typing import TypedDict
 
 import pytest
 
@@ -28,50 +28,16 @@ from custom_components.senquip.const import (
 )
 from custom_components.senquip.sensor import SenquipDM1FaultHistorySensor
 from tests.ha_stubs import DEVICE_REGISTRY, ConfigEntry, Store
-from tests.ha_stubs import DeviceInfo as _UnknownShape
+from tests.ha_stubs import DeviceInfo as _DictStub
 
 DEVICE = "DEMOSTBD1"
 NAME = "Starboard Senquip Quad"
 _UNSET = object()
 
 
-class _TypedDictBefore2026_8(TypedDict, total=False):
-    """DeviceInfo up to 2026.7: the link is the other device's identifier."""
-
-    identifiers: set
-    name: str
-    manufacturer: str
-    model: str
-    via_device: tuple
-
-
-class _TypedDictOf2026_8(TypedDict, total=False):
-    """DeviceInfo of 2026.8: both keys, `via_device` deprecated."""
-
-    identifiers: set
-    name: str
-    manufacturer: str
-    model: str
-    via_device: tuple
-    via_device_id: str
-
-
-class _TypedDictFrom2026_9(TypedDict, total=False):
-    """DeviceInfo of 2026.9 and 2026.10: `via_device` is no longer a key.
-
-    It is still taken when passed, and is what gets an entity refused.
-    """
-
-    identifiers: set
-    name: str
-    manufacturer: str
-    model: str
-    via_device_id: str
-
-
 @dataclass(eq=False, slots=True)
-class _DataclassFrom2026_11:
-    """DeviceInfo from 2026.11: a dataclass that still has the deprecated field."""
+class _Dataclass:
+    """DeviceInfo as Home Assistant has it: a dataclass that still has the deprecated field."""
 
     _: KW_ONLY
     identifiers: object = _UNSET
@@ -111,45 +77,31 @@ def _mqtt_client(monkeypatch):
     monkeypatch.setattr(integration.mqtt, "async_subscribe", subscribe)
 
 
-@pytest.fixture(
-    params=[_TypedDictOf2026_8, _TypedDictFrom2026_9, _DataclassFrom2026_11, _UnknownShape],
-    ids=["2026.8", "2026.9", "2026.11", "unknown"],
-)
+@pytest.fixture(params=[_Dataclass, _DictStub], ids=["dataclass", "dict"])
 def with_via_device_id(request, monkeypatch):
-    """A Home Assistant that is not known to need `via_device`.
-
-    `unknown` is a DeviceInfo that is neither a dataclass nor a TypedDict
-    (here the test stub): a later core must not get the key that loses entities.
-    """
+    """DeviceInfo as the dataclass Home Assistant has, and as the test stub."""
     monkeypatch.setattr(device, "DeviceInfo", request.param)
 
 
-@pytest.fixture
-def before_2026_8(monkeypatch):
-    """A Home Assistant whose DeviceInfo only has `via_device`."""
-    monkeypatch.setattr(device, "DeviceInfo", _TypedDictBefore2026_8)
-
-
 class TestLinkToTheSenquip:
-    def test_before_2026_8_the_link_is_the_identifier(self, before_2026_8):
-        info = device.port_device_info(DEVICE, NAME, "can2", "device-id-1")
-        assert info["via_device"] == (DOMAIN, DEVICE)
-        assert "via_device_id" not in info
-
-    def test_before_2026_8_the_link_needs_no_registry_id(self, before_2026_8):
-        info = device.port_device_info(DEVICE, NAME, "can2", None)
-        assert info["via_device"] == (DOMAIN, DEVICE)
-
-    def test_from_2026_8_the_link_is_the_registry_id(self, with_via_device_id):
+    def test_the_link_is_the_registry_id(self, with_via_device_id):
         info = device.port_device_info(DEVICE, NAME, "can2", "device-id-1")
         assert _field(info, "via_device_id") == "device-id-1"
         assert _field(info, "via_device") is None
 
-    def test_from_2026_8_no_link_without_a_registry_id(self, with_via_device_id):
-        """The deprecated key is never a fallback: it is what loses entities."""
+    def test_no_link_without_a_registry_id(self, with_via_device_id):
+        """The deprecated key is never a fallback: it is what loses entities.
+
+        The field is left unset, not set to None, so a link that the registry
+        already has is not taken away.
+        """
         info = device.port_device_info(DEVICE, NAME, "can2", None)
         assert _field(info, "via_device_id") is None
         assert _field(info, "via_device") is None
+        if isinstance(info, _Dataclass):
+            assert info.via_device_id is _UNSET
+        else:
+            assert "via_device_id" not in info
 
     def test_the_senquip_itself_has_no_link(self, with_via_device_id):
         info = device.base_device_info(DEVICE, NAME)
@@ -234,10 +186,10 @@ def _entry() -> ConfigEntry:
     )
 
 
-def _set_up(hass: _Hass | None = None) -> _Hass:
+def _set_up(hass: _Hass | None = None, entry: ConfigEntry | None = None) -> _Hass:
     """Set the entry up as Home Assistant does, platforms included."""
     hass = hass or _Hass()
-    assert asyncio.run(integration.async_setup_entry(hass, _entry())) is True
+    assert asyncio.run(integration.async_setup_entry(hass, entry or _entry())) is True
     return hass
 
 
@@ -280,7 +232,7 @@ class TestRegisteringTheSenquip:
         forward = hass.config_entries.async_forward_entry_setups
 
         async def look_then_forward(entry, platforms) -> None:
-            coordinator = hass.data[DOMAIN][entry.entry_id]
+            coordinator = entry.runtime_data
             seen.append((dict(DEVICE_REGISTRY.devices), coordinator.base_device_registry_id))
             await forward(entry, platforms)
 
@@ -299,10 +251,11 @@ class TestRegisteringTheSenquip:
             raise TypeError("async_get_or_create() got unexpected keyword arguments")
 
         monkeypatch.setattr(DEVICE_REGISTRY, "async_get_or_create", refuse)
-        hass = _set_up()
+        entry = _entry()
+        hass = _set_up(entry=entry)
 
         assert caplog.text.count("Could not register the Senquip") == 1
-        assert hass.data[DOMAIN]["test_entry"].base_device_registry_id is None
+        assert entry.runtime_data.base_device_registry_id is None
         assert (len(hass.added["sensor"]), len(hass.added["binary_sensor"])) == (7, 5)
         for entity in hass.entities:
             assert _field(entity._attr_device_info, "via_device_id") is None
@@ -314,9 +267,9 @@ class TestPlatformEntities:
     def test_no_entity_passes_the_deprecated_link(self, with_via_device_id, platform, count):
         """Each one links to the registered Senquip by its registry ID.
 
-        `via_device` on any of them is refused by Home Assistant 2026.9 on
-        once the platform has waited, which the first fault history sensor
-        does when it reads its log.
+        `via_device` on any of them is refused by Home Assistant once the
+        platform has waited, which the first fault history sensor does when
+        it reads its log.
         """
         entities = _set_up().added[platform]
         assert len(entities) == count
@@ -339,9 +292,3 @@ class TestPlatformEntities:
         assert {_field(e._attr_device_info, "via_device_id") for e in histories} == set(
             DEVICE_REGISTRY.devices
         )
-
-    def test_old_home_assistant_keeps_the_identifier_link(self, before_2026_8):
-        for entity in _set_up().entities:
-            info = entity._attr_device_info
-            assert "via_device_id" not in info
-            assert info.get("via_device") == ((DOMAIN, DEVICE) if _is_port_device(info) else None)
