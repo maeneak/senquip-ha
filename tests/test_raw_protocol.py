@@ -23,13 +23,16 @@ def test_raw_protocol_runtime_decode():
     protocol = get_can_protocol("canopen")
     assert protocol is not None
     selected = {"can.can2.canopen.raw.61444"}
-    values, diagnostics, has_valid_data = protocol.decode_runtime(
-        [{"id": 217056256, "data": "3FFFCD883927F4FF"}],
-        "can2",
-        selected,
-        None,
-    )
+    frames = [{"id": 217056256, "data": "3FFFCD883927F4FF"}]
+    values, dm1_reports, has_valid_data = protocol.decode_runtime(frames, "can2", selected, None)
     assert values["can.can2.canopen.raw.61444"] == "3FFFCD883927F4FF"
-    assert diagnostics[0]["mode"] == "raw"
+    assert dm1_reports == []
     assert has_valid_data is True
+    [described] = protocol.describe_frames(frames, "can2", None)
+    assert described["mode"] == "raw"
+    assert (described["can_id"], described["pgn"], described["data"]) == (
+        217056256,
+        61444,
+        "3FFFCD883927F4FF",
+    )
 

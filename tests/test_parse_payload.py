@@ -46,9 +46,10 @@ class TestRuntimeDecode:
     def test_man_profile_decodes_proprietary_spn(self):
         protocol, decoder = _build_decoder(with_man_profile=True)
         selected = {"can.can2.j1939.spn800001"}
-        values, diagnostics, _ = protocol.decode_runtime(
+        values, _, _ = protocol.decode_runtime(
             EXAMPLE_PAYLOAD["can2"], "can2", selected, decoder
         )
+        diagnostics = protocol.describe_frames(EXAMPLE_PAYLOAD["can2"], "can2", decoder)
         assert "can.can2.j1939.spn800001" not in values
         assert any("800001" in frame.get("spns", {}) for frame in diagnostics)
 
@@ -119,7 +120,8 @@ class TestRuntimeDecode:
         protocol, decoder = _build_decoder()
         frames = [{"id": 0x18FEEE00, "data": "FFFFFFFFFFFFFFFF"}]
         selected = {"can.can2.j1939.spn110"}
-        values, diagnostics, _ = protocol.decode_runtime(frames, "can2", selected, decoder)
+        values, _, _ = protocol.decode_runtime(frames, "can2", selected, decoder)
+        diagnostics = protocol.describe_frames(frames, "can2", decoder)
 
         assert "can.can2.j1939.spn110" not in values
         assert diagnostics[0]["spns"]["110"]["value"] is None

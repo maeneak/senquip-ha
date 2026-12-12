@@ -46,8 +46,8 @@ def _man_runtime():
 
 def _decode(frames, selected=ALL_DM1):
     protocol, decoder = _man_runtime()
-    values, diagnostics, valid = protocol.decode_runtime(frames, "can2", selected, decoder)
-    return values, diagnostics, valid
+    values, _, valid = protocol.decode_runtime(frames, "can2", selected, decoder)
+    return values, protocol.describe_frames(frames, "can2", decoder), valid
 
 
 # ---------------------------------------------------------------------------

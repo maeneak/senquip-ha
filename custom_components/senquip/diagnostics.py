@@ -160,7 +160,7 @@ async def async_get_config_entry_diagnostics(
     if coordinator is None:
         return _redact({"loaded": False, "config": config}, device_id)
 
-    can_diag = coordinator.diagnostics
+    can_diag = coordinator.describe_last_frames()
     can_summary: dict[str, Any] = {}
 
     for port, port_data in can_diag.items():
@@ -185,16 +185,26 @@ async def async_get_config_entry_diagnostics(
 
         can_summary[port] = {
             "protocol": protocol,
+            # False when the frames are not current: the Senquip is
+            # offline, or the latest payload held no data for the port
+            "available": coordinator.is_can_port_available(port),
             "total_frames": len(all_frames),
             "known_frames": len(known_frames),
             "unknown_frames": len(unknown_frames),
             "frames": frames,
             "unavailable_spns": null_spns,
         }
+        if "error" in port_data:
+            can_summary[port]["error"] = port_data["error"]
 
     current_values = coordinator.data or {}
+    last_payload_at = coordinator.last_payload_at
     report = {
         "loaded": True,
+        # ``can_bus`` and ``current_values`` are of the latest payload,
+        # however long ago that was
+        "online": coordinator.is_device_online(),
+        "last_payload_received": last_payload_at.isoformat() if last_payload_at else None,
         "config": config,
         "current_values": current_values,
         "can_bus": can_summary,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 
 @dataclass(frozen=True)
@@ -15,6 +15,18 @@ class ProtocolDiscoveredSignal:
     sample_value: Any
     unit: str | None
     default_selected: bool
+
+
+class PortDecode(NamedTuple):
+    """What one payload's frames on a port decode to."""
+
+    # Selected signals that the frames carry a value for
+    values: dict[str, Any]
+    # One for each DM1 message in the payload, in frame order: the decoded
+    # fields and ``source_address``. Empty for a protocol without DM1
+    dm1_reports: list[dict[str, Any]]
+    # Whether any frame carried data: the port is available
+    has_valid_data: bool
 
 
 def is_all_ff_sample(sample: Any) -> bool:
@@ -53,8 +65,21 @@ class CANProtocol(Protocol):
         port_id: str,
         selected_signals: set[str],
         decoder: Any,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
-        """Decode runtime values, diagnostics, and port availability for one port."""
+    ) -> PortDecode:
+        """Decode one payload's frames on a port.
+
+        Runs on every payload, so it builds nothing that only a diagnostics
+        download shows: that is ``describe_frames``.
+        """
+
+    def describe_frames(
+        self, frames: list[dict[str, Any]], port_id: str, decoder: Any
+    ) -> list[dict[str, Any]]:
+        """Describe each frame of a payload for a diagnostics download.
+
+        Built when a download asks for it. It changes no state that the
+        decoder carries between payloads.
+        """
 
     def resolve_signal_meta(self, signal_key: str, decoder: Any) -> Any:
         """Resolve protocol-specific metadata for a signal key."""

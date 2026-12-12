@@ -7,7 +7,7 @@ from typing import Any
 
 from ...const import MAX_STATE_LENGTH, SPN_STATE_CLASS_OVERRIDES, SPN_UNIT_TO_HA, EntityCategory, SensorDeviceClass, SensorMeta, SensorStateClass
 from ...can_profiles.loader import CANProfile
-from ..base import ProtocolDiscoveredSignal, is_all_ff_sample
+from ..base import PortDecode, ProtocolDiscoveredSignal, is_all_ff_sample
 from .database import PGN_DATABASE, SPN_DATABASE
 from .decoder import (
     DM1_PGN,
@@ -423,14 +423,80 @@ class J1939CANProtocol:
         port_id: str,
         selected_signals: set[str],
         decoder: J1939Decoder,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
+    ) -> PortDecode:
+        """Decode one payload's frames on a port.
+
+        Runs on every payload. What only a diagnostics download shows is
+        built by ``describe_frames``, when one asks for it.
+        """
+        values, dm1_by_source, dm53_by_source, dm1_reports, has_valid_data = self._read_frames(
+            frames, port_id, selected_signals, decoder, None
+        )
+
+        # Age sources on every payload; publish when this payload had DM1 or a
+        # source aged out (so the last source going silent is not frozen)
+        reports, dropped = decoder.dm1_tracker.update(dm1_by_source)
+        if dm1_by_source or dropped:
+            combined = _combine_dm1_reports(port_id, reports)
+            for key, value in combined.items():
+                if key in selected_signals:
+                    values[key] = value
+
+        # DM53 sources age out like DM1, so a fault cannot stick after its ECU
+        # stops sending DM53 while the port stays live
+        reports, dropped = decoder.dm53_tracker.update(dm53_by_source)
+        if dm53_by_source or dropped:
+            combined = _combine_dm53_reports(port_id, reports)
+            for key, value in combined.items():
+                if key in selected_signals:
+                    values[key] = value
+
+        return PortDecode(values, dm1_reports, has_valid_data)
+
+    def describe_frames(
+        self, frames: list[dict[str, Any]], port_id: str, decoder: J1939Decoder
+    ) -> list[dict[str, Any]]:
+        """Describe each frame of a payload for a diagnostics download.
+
+        The same pass over the frames as ``decode_runtime`` makes, without
+        the state that is carried between payloads: no DM1 or DM53 source
+        is aged by it.
+        """
+        described: list[dict[str, Any]] = []
+        self._read_frames(frames, port_id, frozenset(), decoder, described)
+        return described
+
+    def _read_frames(
+        self,
+        frames: list[dict[str, Any]],
+        port_id: str,
+        selected_signals: set[str] | frozenset[str],
+        decoder: J1939Decoder,
+        described: list[dict[str, Any]] | None,
+    ) -> tuple[
+        dict[str, Any],
+        dict[int, dict[str, Any]],
+        dict[int, dict[str, Any]],
+        list[dict[str, Any]],
+        bool,
+    ]:
+        """Read a payload's frames once, to decode them or to describe them.
+
+        Returns the selected values, the DM1 report and the DM53 report of
+        each source, the DM1 reports in frame order (each with its
+        ``source_address``), and whether any frame carried data.
+
+        Given a list in ``described``, a description of each frame is added
+        to it. Building that is the costly part of the pass, and it is left
+        out on every payload.
+        """
         values: dict[str, Any] = {}
-        diagnostics: list[dict[str, Any]] = []
         has_valid_data = False
         # DM1 report per source address in this payload (multi-packet wins)
         dm1_by_source: dict[int, dict[str, Any]] = {}
         # DM53 (service-only DTC) report per source address in this payload
         dm53_by_source: dict[int, dict[str, Any]] = {}
+        dm1_reports: list[dict[str, Any]] = []
 
         for frame in frames:
             can_id = frame.get("id")
@@ -440,36 +506,40 @@ class J1939CANProtocol:
 
             _, pgn, source = decoder.extract_pgn(can_id)
             pgn_def = decoder.get_pgn_info(can_id)
-            frame_diag: dict[str, Any] = {
-                "protocol": self.protocol_id,
-                "can_id": can_id,
-                "can_id_hex": f"0x{can_id:08X}",
-                "pgn": pgn,
-                "pgn_hex": f"0x{pgn:04X}",
-                "source_address": source,
-                "data": hex_data,
-                "known": pgn_def is not None or pgn in (DM1_PGN, DM53_PGN),
-            }
+            # The description of this frame, when the frames are described
+            frame_diag: dict[str, Any] | None = None
+            if described is not None:
+                frame_diag = {
+                    "protocol": self.protocol_id,
+                    "can_id": can_id,
+                    "can_id_hex": f"0x{can_id:08X}",
+                    "pgn": pgn,
+                    "pgn_hex": f"0x{pgn:04X}",
+                    "source_address": source,
+                    "data": hex_data,
+                    "known": pgn_def is not None or pgn in (DM1_PGN, DM53_PGN),
+                }
+                described.append(frame_diag)
 
             dm53 = _dm53_report(decoder, port_id, can_id, hex_data)
             if dm53 is not None:
                 has_valid_data = True
-                frame_diag["known"] = True
-                frame_diag["dm53"] = dm53
+                if frame_diag is not None:
+                    frame_diag["known"] = True
+                    frame_diag["dm53"] = dm53
                 previous = dm53_by_source.get(source)
                 if previous is None or not previous["multi_packet"]:
                     dm53_by_source[source] = dm53
             if pgn == DM53_PGN:
-                frame_diag["pgn_name"] = "DM53 - Active Service Only DTCs"
-                frame_diag["pgn_acronym"] = "DM53"
-                diagnostics.append(frame_diag)
+                if frame_diag is not None:
+                    frame_diag["pgn_name"] = "DM53 - Active Service Only DTCs"
+                    frame_diag["pgn_acronym"] = "DM53"
                 continue
 
             if pgn == DM1_PGN:
                 try:
                     dm1_bytes = bytes.fromhex(hex_data)
                 except ValueError:
-                    diagnostics.append(frame_diag)
                     continue
 
                 big_endian = decoder.is_dm1_big_endian(port_id, source)
@@ -498,9 +568,11 @@ class J1939CANProtocol:
                             "mil": dm1_lamp_state(dm1.lamp_mil),
                         },
                     }
-                    frame_diag["pgn_name"] = "DM1 - Active DTCs"
-                    frame_diag["pgn_acronym"] = "DM1"
-                    frame_diag["dm1"] = report
+                    if frame_diag is not None:
+                        frame_diag["pgn_name"] = "DM1 - Active DTCs"
+                        frame_diag["pgn_acronym"] = "DM1"
+                        frame_diag["dm1"] = report
+                    dm1_reports.append({"source_address": source, **report})
                     # Payload order is CAN-ID slot order, not time order. If a
                     # source sent both a single frame and a BAM this interval,
                     # its state changed mid-interval; report the multi-packet
@@ -508,7 +580,6 @@ class J1939CANProtocol:
                     previous = dm1_by_source.get(source)
                     if previous is None or not previous["multi_packet"]:
                         dm1_by_source[source] = report
-                diagnostics.append(frame_diag)
                 continue
 
             if pgn == TP_CM_PGN:
@@ -518,7 +589,6 @@ class J1939CANProtocol:
                     dtc_count = None
                 if dtc_count is not None:
                     has_valid_data = True
-                    frame_diag["known"] = True
                     report = {
                         "multi_packet": True,
                         "dtc_count": dtc_count,
@@ -528,24 +598,28 @@ class J1939CANProtocol:
                         "occurrence_count": None,
                         "lamps": None,
                     }
-                    frame_diag["dm1"] = report
+                    if frame_diag is not None:
+                        frame_diag["known"] = True
+                        frame_diag["dm1"] = report
+                    dm1_reports.append({"source_address": source, **report})
                     dm1_by_source[source] = report
 
             decoded = decoder.decode_frame(can_id, hex_data)
             if pgn_def is not None:
-                frame_diag["pgn_name"] = pgn_def.name
-                frame_diag["pgn_acronym"] = pgn_def.acronym
-                spns: dict[str, Any] = {}
-                for spn_num, spn_value in decoded.items():
-                    if spn_value is not None:
-                        has_valid_data = True
-                    spn_def = decoder.get_spn_def(spn_num)
-                    spn_entry: dict[str, Any] = {"value": spn_value}
-                    if spn_def is not None:
-                        spn_entry["name"] = spn_def.name
-                        spn_entry["unit"] = spn_def.unit
-                    spns[str(spn_num)] = spn_entry
-                frame_diag["spns"] = spns
+                if any(spn_value is not None for spn_value in decoded.values()):
+                    has_valid_data = True
+                if frame_diag is not None:
+                    frame_diag["pgn_name"] = pgn_def.name
+                    frame_diag["pgn_acronym"] = pgn_def.acronym
+                    spns: dict[str, Any] = {}
+                    for spn_num, spn_value in decoded.items():
+                        spn_def = decoder.get_spn_def(spn_num)
+                        spn_entry: dict[str, Any] = {"value": spn_value}
+                        if spn_def is not None:
+                            spn_entry["name"] = spn_def.name
+                            spn_entry["unit"] = spn_def.unit
+                        spns[str(spn_num)] = spn_entry
+                    frame_diag["spns"] = spns
 
             for spn_num, spn_value in decoded.items():
                 key = f"can.{port_id}.j1939.spn{spn_num}"
@@ -559,27 +633,8 @@ class J1939CANProtocol:
                     raw_key not in values or not is_all_ff_sample(hex_data)
                 ):
                     values[raw_key] = hex_data
-            diagnostics.append(frame_diag)
 
-        # Age sources on every payload; publish when this payload had DM1 or a
-        # source aged out (so the last source going silent is not frozen)
-        reports, dropped = decoder.dm1_tracker.update(dm1_by_source)
-        if dm1_by_source or dropped:
-            combined = _combine_dm1_reports(port_id, reports)
-            for key, value in combined.items():
-                if key in selected_signals:
-                    values[key] = value
-
-        # DM53 sources age out like DM1, so a fault cannot stick after its ECU
-        # stops sending DM53 while the port stays live
-        reports, dropped = decoder.dm53_tracker.update(dm53_by_source)
-        if dm53_by_source or dropped:
-            combined = _combine_dm53_reports(port_id, reports)
-            for key, value in combined.items():
-                if key in selected_signals:
-                    values[key] = value
-
-        return values, diagnostics, has_valid_data
+        return values, dm1_by_source, dm53_by_source, dm1_reports, has_valid_data
 
     def engine_speed(
         self, frames: list[dict[str, Any]], decoder: J1939Decoder

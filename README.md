@@ -224,8 +224,9 @@ After updates, restart Home Assistant and rerun the integration options flow to 
 Diagnostics payload includes:
 
 - Config values: device name, selected signals, port configs
+- Whether the Senquip is online and when its latest payload arrived (`online`, `last_payload_received`). The current values and the CAN frames are those of that payload, however long ago it came
 - Current values
-- Per-port CAN frame summaries including protocol and known/unknown frame counts
+- Per-port CAN frame summaries including protocol and known/unknown frame counts, and whether the port has current data (`available`)
 
 A Senquip that could not be set up, for example while the MQTT integration is not running, gives a download with its configuration only, marked `"loaded": false`.
 

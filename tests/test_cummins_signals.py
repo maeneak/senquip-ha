@@ -30,10 +30,9 @@ PORT_GENSET_DM53 = "03FF00000000FFFF"
 
 
 def _runtime(frames, selected, port="can1", decoder=BASE):
-    values, diagnostics, valid = J1939.decode_runtime(
-        [{"id": can_id, "data": data} for can_id, data in frames], port, set(selected), decoder
-    )
-    return values, diagnostics, valid
+    frames = [{"id": can_id, "data": data} for can_id, data in frames]
+    values, _, valid = J1939.decode_runtime(frames, port, set(selected), decoder)
+    return values, J1939.describe_frames(frames, port, decoder), valid
 
 
 # --- J1939 not-available ranges -------------------------------------------

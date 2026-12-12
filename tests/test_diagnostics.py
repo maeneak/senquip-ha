@@ -36,8 +36,20 @@ from tests.ha_stubs import ConfigEntry
 
 class _CoordinatorStub:
     def __init__(self, diagnostics, data):
-        self.diagnostics = diagnostics
+        self._described = diagnostics
         self.data = data
+
+    last_payload_at = None
+
+    def describe_last_frames(self):
+        """As the coordinator: the frames of the latest payload, described."""
+        return self._described
+
+    def is_device_online(self):
+        return True
+
+    def is_can_port_available(self, _port_id):
+        return True
 
 
 def test_diagnostics_frame_cap_keeps_total_counts():
@@ -165,8 +177,8 @@ def _decoded_frames(protocol_id, received, selected=(), decoder=None):
     protocol = get_can_protocol(protocol_id)
     if decoder is None:
         decoder, _ = protocol.build_decoder([])
-    values, frames, _ = protocol.decode_runtime(received, "can1", set(selected), decoder)
-    return values, frames
+    values, _, _ = protocol.decode_runtime(received, "can1", set(selected), decoder)
+    return values, protocol.describe_frames(received, "can1", decoder)
 
 
 def _decoded(protocol_id, sent, selected=(), decoder=None):

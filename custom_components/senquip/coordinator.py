@@ -118,6 +118,8 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._publish_intervals: deque[float] = deque(maxlen=PUBLISH_INTERVAL_SAMPLES)
         self._last_payload_ts: float | None = None
         self._last_payload_received: float | None = None
+        # ...and by the clock, for a diagnostics download
+        self._last_payload_at: datetime | None = None
         self._payloads_behind = 0
         # Device IDs of other Senquips seen on this topic, each logged once
         self._foreign_device_ids: set[str] = set()
@@ -133,7 +135,9 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._engine_turning: dict[str, bool] = {}
         # CAN ports that have reported an engine speed since start-up
         self._engine_speed_seen: set[str] = set()
-        self.diagnostics: dict[str, Any] = {}
+        # The CAN frames of the latest payload, by port. A diagnostics
+        # download describes them; nothing is built from them before that
+        self._last_frames: dict[str, list[dict[str, Any]]] = {}
         self._dm1_reports: dict[str, list[dict[str, Any]]] = {}
 
         # Raw CAN frames seen on every port (active or not), so the options
@@ -319,6 +323,41 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         return self._dm1_reports.get(port_id, [])
 
+    def describe_last_frames(self) -> dict[str, dict[str, Any]]:
+        """Describe the CAN frames of the latest payload, port by port.
+
+        For a diagnostics download, and built when one asks: describing
+        every frame of every payload cost more than decoding it. A port
+        with no frame to describe is left out. One whose frames could not
+        be described has an ``error`` and no frames, or it would look the
+        same as a port that sent nothing.
+        """
+        described: dict[str, dict[str, Any]] = {}
+        for port_id, frames in self._last_frames.items():
+            runtime = self._can_runtime.get(port_id)
+            if runtime is None:
+                continue
+            protocol, decoder = runtime
+            try:
+                port_frames = protocol.describe_frames(frames, port_id, decoder)
+            except Exception as err:  # noqa: BLE001 - the download must still be built
+                _LOGGER.exception("Could not describe the CAN frames on %s", port_id)
+                # The kind of error only: its text can quote a frame
+                described[port_id] = {
+                    "protocol": protocol.protocol_id,
+                    "frames": [],
+                    "error": f"Could not describe {len(frames)} frames ({type(err).__name__})",
+                }
+                continue
+            if port_frames:
+                described[port_id] = {"protocol": protocol.protocol_id, "frames": port_frames}
+        return described
+
+    @property
+    def last_payload_at(self) -> datetime | None:
+        """When the latest payload of this device arrived; None before the first."""
+        return self._last_payload_at
+
     def is_device_online(self) -> bool:
         """Return whether the device is online (receiving MQTT messages)."""
         return self._device_online
@@ -389,6 +428,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_payload_ts = ts
             self._payloads_behind = 0
         self._last_payload_received = received
+        self._last_payload_at = datetime.now(timezone.utc)
 
     def _own_payload(self, message: Any) -> dict[str, Any] | None:
         """Return this device's payload from a message, or None.
@@ -646,7 +686,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _parse_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Parse raw JSON into a flat {signal_key: value} dict."""
         data: dict[str, Any] = {}
-        diag: dict[str, Any] = {}
+        last_frames: dict[str, list[dict[str, Any]]] = {}
         dm1_reports: dict[str, list[dict[str, Any]]] = {}
 
         for key, value in payload.items():
@@ -659,7 +699,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     continue
                 protocol, decoder = runtime
                 frames = can_frames(value)
-                port_values, port_diag, port_has_valid_data = protocol.decode_runtime(
+                port_values, port_dm1_reports, port_has_valid_data = protocol.decode_runtime(
                     frames,
                     key,
                     self._selected,
@@ -672,18 +712,9 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else:
                     protocol.reset_runtime_state(decoder)
                     self._engine_turning.pop(key, None)
-                if port_diag:
-                    diag[key] = {
-                        "protocol": protocol.protocol_id,
-                        "frames": port_diag,
-                    }
-                    reports = [
-                        {"source_address": frame.get("source_address"), **frame["dm1"]}
-                        for frame in port_diag
-                        if isinstance(frame.get("dm1"), dict)
-                    ]
-                    if reports:
-                        dm1_reports[key] = reports
+                last_frames[key] = frames
+                if port_dm1_reports:
+                    dm1_reports[key] = port_dm1_reports
                 continue
 
             if key == "events" and isinstance(value, list):
@@ -707,6 +738,6 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._engine_turning.pop(port_id, None)
                 protocol.reset_runtime_state(decoder)
 
-        self.diagnostics = diag
+        self._last_frames = last_frames
         self._dm1_reports = dm1_reports
         return data
