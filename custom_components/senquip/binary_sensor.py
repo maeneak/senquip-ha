@@ -22,7 +22,7 @@ from .const import (
     CONF_PORT_CONFIGS,
     deserialize_port_configs,
 )
-from .device import base_device_info, port_device_info
+from .device import base_device_info, port_device_info, port_names
 from .entity import SenquipEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,6 +42,7 @@ async def async_setup_entry(
     device_name: str = entry.data[CONF_DEVICE_NAME]
     port_configs = deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS))
     via_device_id = coordinator.base_device_registry_id
+    names = port_names(entry)
 
     entities: list[BinarySensorEntity] = [
         SenquipDeviceConnectivitySensor(coordinator, device_id, device_name),
@@ -49,14 +50,15 @@ async def async_setup_entry(
 
     for port_id, config in port_configs.items():
         if config.family == "can" and config.active:
+            port_name = names.get(port_id, device_name)
             entities.append(
                 SenquipCANPortConnectivitySensor(
-                    coordinator, device_id, device_name, port_id, via_device_id
+                    coordinator, device_id, port_name, port_id, via_device_id
                 )
             )
             entities.append(
                 SenquipCANRunningSensor(
-                    coordinator, device_id, device_name, port_id, via_device_id
+                    coordinator, device_id, port_name, port_id, via_device_id
                 )
             )
 
@@ -96,7 +98,7 @@ class SenquipCANPortConnectivitySensor(SenquipEntity, BinarySensorEntity):
         self,
         coordinator: SenquipDataCoordinator,
         device_id: str,
-        device_name: str,
+        port_name: str,
         port_id: str,
         via_device_id: str | None = None,
     ) -> None:
@@ -105,7 +107,7 @@ class SenquipCANPortConnectivitySensor(SenquipEntity, BinarySensorEntity):
         self._attr_unique_id = f"{device_id}_{port_id}_connectivity"
         self._attr_name = "Connectivity"
         self._attr_device_info = port_device_info(
-            device_id, device_name, port_id, via_device_id
+            device_id, port_name, port_id, via_device_id
         )
 
     @property
@@ -134,7 +136,7 @@ class SenquipCANRunningSensor(SenquipEntity, BinarySensorEntity):
         self,
         coordinator: SenquipDataCoordinator,
         device_id: str,
-        device_name: str,
+        port_name: str,
         port_id: str,
         via_device_id: str | None = None,
     ) -> None:
@@ -144,7 +146,7 @@ class SenquipCANRunningSensor(SenquipEntity, BinarySensorEntity):
         self._attr_unique_id = f"{device_id}_{port_id}_device_active"
         self._attr_name = "Running"
         self._attr_device_info = port_device_info(
-            device_id, device_name, port_id, via_device_id
+            device_id, port_name, port_id, via_device_id
         )
 
     @property

@@ -81,7 +81,7 @@ Internal changes that the phase 4 work builds on. 0.13.0 is the release that nee
 
 Unique IDs do not change in this phase, so entity IDs and history are kept.
 
-- [ ] **A name for each CAN port at setup.** The Senquip and both port devices get the same name today and have to be renamed by hand.
+- [x] **A name for each CAN port at setup.** Setup and `Configure` ask for a name for each CAN port, and the port's device is called that (0.14.0). Setup suggests the device name followed by the port. A Senquip that is already set up is not renamed by the update: its port devices keep the Senquip's name until a name is typed in `Configure`, and a device renamed in Home Assistant keeps that name.
 - [ ] **Plain entity names.** Drop the message acronym ("Engine Speed (EEC1)") unless it is needed to tell two signals apart. Use translation keys for the fixed entities and an `icons.json`.
 - [ ] **Sensible precision and device classes.** Set a display precision per signal. Give fuel rate the `volume_flow_rate` device class.
 - [ ] **Signal picker.** Group by port and by kind of signal, with a recommended set already ticked.

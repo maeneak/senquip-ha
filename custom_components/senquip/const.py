@@ -125,6 +125,20 @@ class PortConfig:
     active: bool
     protocol: str | None = None
     profiles: tuple[str, ...] = ()
+    # What is connected to the port, in the user's words ("Port engine").
+    # The port's device is called this. Without one it has the Senquip's name
+    name: str | None = None
+
+
+# The longest name a flow takes for a port
+PORT_NAME_MAX_LENGTH = 64
+
+
+def clean_port_name(raw: Any) -> str | None:
+    """A port's name as it is saved: without spare spaces, or None for no name."""
+    if not isinstance(raw, str):
+        return None
+    return " ".join(raw.split()) or None
 
 
 def build_default_port_configs(
@@ -155,6 +169,8 @@ def serialize_port_configs(configs: dict[str, PortConfig]) -> dict[str, dict[str
             "protocol": cfg.protocol,
             "profiles": list(cfg.profiles),
         }
+        if cfg.name:
+            serialized[port_id]["name"] = cfg.name
     return serialized
 
 
@@ -181,6 +197,7 @@ def deserialize_port_configs(raw: Any) -> dict[str, PortConfig]:
             active=active,
             protocol=protocol,
             profiles=profiles,
+            name=clean_port_name(payload.get("name")),
         )
     return configs
 

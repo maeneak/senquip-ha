@@ -95,6 +95,9 @@ _ha_helpers_coordinator.CoordinatorEntity = ha_stubs.CoordinatorEntity
 _ha_helpers_device = ModuleType("homeassistant.helpers.device_registry")
 _ha_helpers_device.DeviceInfo = ha_stubs.DeviceInfo
 _ha_helpers_device.async_get = ha_stubs.device_registry_async_get
+_ha_helpers_device.async_entries_for_config_entry = (
+    ha_stubs.device_registry_entries_for_config_entry
+)
 
 _ha_exceptions = ModuleType("homeassistant.exceptions")
 _ha_exceptions.ConfigEntryNotReady = ha_stubs.ConfigEntryNotReady
@@ -117,11 +120,13 @@ _ha_helpers_event.async_call_later = ha_stubs.async_call_later
 
 # voluptuous stub
 class _VolMarker(str):
-    """Schema key that compares and hashes as its name but keeps the default."""
+    """Schema key that compares and hashes as its name but keeps the default
+    and the description (which holds a field's suggested value)."""
 
-    def __new__(cls, key, default=None, **kw):
+    def __new__(cls, key, default=None, description=None, **kw):
         marker = super().__new__(cls, key)
         marker.default = default
+        marker.description = description
         return marker
 
 

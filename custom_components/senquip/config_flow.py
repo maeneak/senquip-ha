@@ -47,11 +47,14 @@ from .const import (
     KNOWN_INTERNAL_SENSORS,
     KNOWN_PORT_FAMILIES,
     PORT_DISPLAY_NAMES,
+    PORT_NAME_MAX_LENGTH,
     PortConfig,
     build_default_port_configs,
+    clean_port_name,
     deserialize_port_configs,
     serialize_port_configs,
 )
+from .device import ports_with_a_device
 from .payloads import can_frames, has_device_id, newest_payload, own_payload
 from .signal_keys import normalize_selected_signals
 
@@ -120,7 +123,9 @@ def _detect_active_ports(payload: dict[str, Any]) -> dict[str, bool]:
                 active["current2"] = True
             continue
 
-        if key in active:
+        # A CAN port reports with a list of frames only (see above): one
+        # that holds null or an object is not a port to set up
+        if key in active and key not in CAN_PORTS:
             active[key] = True
 
     return active
@@ -245,10 +250,57 @@ def _merge_detected_ports(
             active=detected.get(port_id, False) or port_id in silent_can_ports,
             protocol=config.protocol,
             profiles=config.profiles,
+            name=config.name,
         )
         for port_id, config in port_configs.items()
     }
     return merged, silent_can_ports
+
+
+def _default_port_name(device_name: str, port_id: str) -> str:
+    """The name offered for a port that has none: "<Senquip> CAN 1"."""
+    return f"{device_name} {PORT_DISPLAY_NAMES.get(port_id, port_id)}".strip()
+
+
+def _port_name_field(port_id: str, suggested: str | None) -> vol.Optional:
+    """The key of a port's name field, filled in with ``suggested``.
+
+    A suggestion and not a default: the field can be emptied, and a port
+    without a name has the Senquip's.
+    """
+    description = {"suggested_value": suggested} if suggested else None
+    return vol.Optional(f"name_{port_id}", description=description)
+
+
+def _port_name_errors(user_input: dict[str, Any] | None, ports: list[str]) -> dict[str, str]:
+    """What is wrong with the names typed for these ports, by field.
+
+    Two ports with one name are as hard to tell apart as two without.
+    """
+    errors: dict[str, str] = {}
+    taken: set[str] = set()
+    for port_id in ports:
+        name = clean_port_name((user_input or {}).get(f"name_{port_id}"))
+        if name is None:
+            continue
+        if len(name) > PORT_NAME_MAX_LENGTH:
+            errors[f"name_{port_id}"] = "port_name_too_long"
+        elif name.casefold() in taken:
+            errors[f"name_{port_id}"] = "duplicate_port_name"
+        taken.add(name.casefold())
+    return errors
+
+
+def _ports_form_schema(
+    flow: Any, fields: dict[Any, Any], user_input: dict[str, Any] | None, ports: list[str]
+) -> vol.Schema:
+    """The Configure Ports form. Shown again after an error, it is filled
+    in with what was typed, and a name field that was emptied stays empty."""
+    schema = vol.Schema(fields)
+    if user_input is None:
+        return schema
+    typed = {**{f"name_{port_id}": "" for port_id in ports}, **user_input}
+    return flow.add_suggested_values_to_schema(schema, typed)
 
 
 UNRECOGNISED_SECTION = "unrecognised"
@@ -751,7 +803,8 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
                 discover_profiles, _profile_dir()
             )
 
-        if user_input is not None:
+        errors = _port_name_errors(user_input, active_can_ports)
+        if user_input is not None and not errors:
             for port in active_can_ports:
                 protocol = str(user_input.get(f"protocol_{port}", CAN_PROTOCOL_J1939))
                 raw_profiles = user_input.get(f"profiles_{port}", [])
@@ -769,6 +822,7 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
                     active=True,
                     protocol=protocol,
                     profiles=filtered_profiles,
+                    name=clean_port_name(user_input.get(f"name_{port}")),
                 )
 
             if self._device_payload is not None:
@@ -801,6 +855,10 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
 
         for port in active_can_ports:
             config = self._port_configs[port]
+            # Three devices with one name are hard to tell apart, so every
+            # port of a new Senquip is offered a name of its own
+            suggested = config.name or _default_port_name(self._device_name, port)
+            schema_dict[_port_name_field(port, suggested)] = str
             protocol_id = config.protocol or CAN_PROTOCOL_J1939
             schema_dict[vol.Required(f"protocol_{port}", default=protocol_id)] = SelectSelector(
                 SelectSelectorConfig(
@@ -825,7 +883,8 @@ class SenquipConfigFlow(_DiscoverySteps, config_entries.ConfigFlow, domain=DOMAI
 
         return self.async_show_form(
             step_id="configure_ports",
-            data_schema=vol.Schema(schema_dict),
+            data_schema=_ports_form_schema(self, schema_dict, user_input, active_can_ports),
+            errors=errors,
         )
 
     async def async_step_select_signals(
@@ -909,7 +968,11 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         # Read from the entry by _read_entry: Home Assistant only gives a
         # flow its entry (`self.config_entry`) once it has been created
         self._device_id = ""
+        self._device_name = ""
         self._port_configs: dict[str, PortConfig] = {}
+        # The ports that are set up in the saved entry, or were: a port
+        # that was switched off keeps its device
+        self._ports_set_up: set[str] = set()
         self._discovered_signals: dict[str, list[DiscoveredSignal]] = {}
         self._available_profiles: dict[str, CANProfile] = {}
         self._silent_ports: list[str] = []
@@ -928,7 +991,28 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         """Take the device ID and the port settings from the entry."""
         data = self.config_entry.data
         self._device_id = str(data.get(CONF_DEVICE_ID, "unknown"))
+        self._device_name = str(data.get(CONF_DEVICE_NAME, ""))
         self._port_configs = deserialize_port_configs(data.get(CONF_PORT_CONFIGS))
+        self._ports_set_up = {
+            port_id for port_id, config in self._port_configs.items() if config.active
+        } | ports_with_a_device(self.hass, self.config_entry)
+
+    def _suggested_port_name(self, port_id: str) -> str | None:
+        """What a port's name field is filled in with.
+
+        The name it has. A port that is set up without one is called as
+        the Senquip is, which is what an empty field means, so its field
+        is left empty: saving the form changes no name the user did not
+        type. That holds for a port that was switched off and is switched
+        on again too, because its device is still there. A port that is
+        switched on for the first time is offered a name of its own.
+        """
+        config = self._port_configs[port_id]
+        if config.name:
+            return config.name
+        if port_id in self._ports_set_up:
+            return None
+        return _default_port_name(self._device_name, port_id)
 
     def _coordinator(self) -> SenquipDataCoordinator | None:
         """The entry's running coordinator, if it is loaded."""
@@ -1011,7 +1095,8 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
                 discover_profiles, _profile_dir()
             )
 
-        if user_input is not None:
+        errors = _port_name_errors(user_input, active_can_ports)
+        if user_input is not None and not errors:
             self._forget_history = bool(user_input.get(FORGET_HISTORY_FIELD, False))
             for port in active_can_ports:
                 protocol = str(user_input.get(f"protocol_{port}", CAN_PROTOCOL_J1939))
@@ -1039,6 +1124,14 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
                     active=keep,
                     protocol=protocol,
                     profiles=tuple(profile for profile in selected_profiles if profile in allowed_profiles),
+                    # A port that ends up off keeps the name it had. It has
+                    # no entity to carry a new one to its device, and a
+                    # port that was only offered must not gain a name
+                    name=(
+                        clean_port_name(user_input.get(f"name_{port}"))
+                        if keep
+                        else self._port_configs[port].name
+                    ),
                 )
 
             if self._live_payload is not None:
@@ -1092,6 +1185,7 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
                 schema_dict[vol.Required(f"keep_{port}", default=True)] = bool
             if port in self._history_ports:
                 schema_dict[vol.Required(f"enable_{port}", default=False)] = bool
+            schema_dict[_port_name_field(port, self._suggested_port_name(port))] = str
             protocol_id = config.protocol or CAN_PROTOCOL_J1939
             schema_dict[vol.Required(f"protocol_{port}", default=protocol_id)] = SelectSelector(
                 SelectSelectorConfig(
@@ -1118,7 +1212,8 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
 
         return self.async_show_form(
             step_id="configure_ports",
-            data_schema=vol.Schema(schema_dict),
+            data_schema=_ports_form_schema(self, schema_dict, user_input, active_can_ports),
+            errors=errors,
             description_placeholders={
                 "silent_ports": self._silent_ports_note(),
                 "history_note": self._history_note(),

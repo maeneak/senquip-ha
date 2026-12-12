@@ -66,6 +66,8 @@ def test_select_signals_persists_new_schema():
 
 def test_options_select_signals_defaults_match_legacy_selected_keys():
     class _Entry:
+        entry_id = "test_entry"  # every config entry has one
+
         def __init__(self) -> None:
             self.data = {
                 LEGACY_SELECTED_SENSORS_KEY: [
