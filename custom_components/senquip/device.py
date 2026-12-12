@@ -1,7 +1,9 @@
 """Device registry entries: the Senquip itself and a sub-device per port.
 
 Each port (CAN 1, CAN 2, ...) is its own device, linked to the Senquip it is
-wired to by `via_device_id`, the registry ID of the Senquip's device. The
+wired to by `via_device_id`, the registry ID of the Senquip's device. A port
+can have a name of its own (`PortConfig.name`, asked for in both flows): its
+device is then called that, and otherwise as the Senquip is. The
 older `via_device` identifier is never passed: Home Assistant reports it as
 deprecated by looking for the integration in the call stack and raises when
 it finds none, which is the case for every entity added after the platform's
@@ -17,7 +19,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 
-from .const import CONF_DEVICE_ID, CONF_DEVICE_NAME, DOMAIN, PORT_DISPLAY_NAMES
+from .const import (
+    CONF_DEVICE_ID,
+    CONF_DEVICE_NAME,
+    CONF_PORT_CONFIGS,
+    DOMAIN,
+    PORT_DISPLAY_NAMES,
+    deserialize_port_configs,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +63,12 @@ def async_register_base_device(hass: HomeAssistant, entry: ConfigEntry) -> str |
     return device.id
 
 
+def port_names(entry: ConfigEntry) -> dict[str, str]:
+    """The name given to each port of an entry, for the ports that have one."""
+    configs = deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS))
+    return {port_id: config.name for port_id, config in configs.items() if config.name}
+
+
 def base_device_info(device_id: str, device_name: str) -> DeviceInfo:
     """Return DeviceInfo for the Senquip itself."""
     return DeviceInfo(
@@ -66,11 +81,13 @@ def base_device_info(device_id: str, device_name: str) -> DeviceInfo:
 
 def port_device_info(
     device_id: str,
-    device_name: str,
+    name: str,
     port_id: str,
     via_device_id: str | None = None,
 ) -> DeviceInfo:
     """Return DeviceInfo for a port sub-device.
+
+    ``name`` is the port's own name, or the Senquip's when it has none.
 
     ``via_device_id`` is the registry ID from ``async_register_base_device``,
     which the coordinator keeps as ``base_device_registry_id``. Without one
@@ -79,7 +96,7 @@ def port_device_info(
     link = {"via_device_id": via_device_id} if via_device_id else {}
     return DeviceInfo(
         identifiers={(DOMAIN, f"{device_id}_{port_id}")},
-        name=device_name,
+        name=name,
         model=PORT_DISPLAY_NAMES.get(port_id, port_id),
         manufacturer=MANUFACTURER,
         **link,
@@ -91,12 +108,17 @@ def signal_device_info(
     device_id: str,
     device_name: str,
     via_device_id: str | None = None,
+    names: dict[str, str] | None = None,
 ) -> DeviceInfo:
-    """Return DeviceInfo for the device a signal key belongs to."""
+    """Return DeviceInfo for the device a signal key belongs to.
+
+    ``names`` holds the ports' own names (``port_names``).
+    """
     parts = signal_key.split(".")
     if len(parts) >= 2:
         category, port_id = parts[0], parts[1]
         is_port = port_id in PORT_DISPLAY_NAMES
         if is_port and (category == "can" or port_id != "internal"):
-            return port_device_info(device_id, device_name, port_id, via_device_id)
+            name = (names or {}).get(port_id) or device_name
+            return port_device_info(device_id, name, port_id, via_device_id)
     return base_device_info(device_id, device_name)

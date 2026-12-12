@@ -63,7 +63,7 @@ The `DM1 Fault History` sensor fires `senquip_dm1_fault` on the event bus each t
 | `source_address` | J1939 source address of the ECU reporting the fault |
 | `occurrence_count`, `count` | ECU occurrence count; number of times the log has seen the fault activate |
 | `first_seen`, `last_activated`, `cleared` | ISO timestamps (UTC) |
-| `device_id`, `device_name` | Home Assistant device of the CAN port (`device_name` uses your rename if you set one) |
+| `device_id`, `device_name` | Home Assistant device of the CAN port (`device_name` is the port's name, or your rename of the device if you set one) |
 | `senquip_id`, `port`, `entity_id` | Senquip device ID, CAN port and the fault history sensor |
 
 Example automation sending a phone notification:
@@ -118,6 +118,7 @@ Needs Home Assistant 2026.11 or newer.
    - MQTT topic (example: `senquip/DEMOSTBD1/data`)
 4. Wait for discovery message.
 5. In `Configure Ports`:
+   - Name each active CAN port after what is connected to it, for example `Main engine` or `Generator`. The port's device is called this, and its entities are named after it. Setup suggests the device name followed by `CAN 1` or `CAN 2`. A port whose name is left empty gets the Senquip's device name.
    - Select protocol per active CAN port.
    - Optionally select matching profile overlays for the selected protocol.
 6. In `Select Signals`, choose which signals/entities to create.
@@ -132,9 +133,10 @@ A CAN port only appears in the payload while something on that bus is transmitti
 
 ### Changing signals later
 
-Use `Configure` on the integration entry to rediscover the device, change CAN protocols or profiles, and add or remove signals. Discovery samples one payload, so a port or signal can be missing from it, for example when an engine ECU is powered off or a fault frame is not being sent at that moment. What is already set up is therefore kept unless you change it:
+Use `Configure` on the integration entry to rediscover the device, name or rename a CAN port, change CAN protocols or profiles, and add or remove signals. Discovery samples one payload, so a port or signal can be missing from it, for example when an engine ECU is powered off or a fault frame is not being sent at that moment. What is already set up is therefore kept unless you change it:
 
-- A CAN port that is already set up stays enabled with its protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports and shows a `Keep CAN n enabled` switch for each
+- A new name for a CAN port renames its device. Entity IDs do not change, so history and dashboards are kept; the names shown for the entities follow the device. A device that you renamed in Home Assistant keeps that name. A Senquip that was set up before version 0.14.0 has no port names: its port devices keep the Senquip's name until you type one
+- A CAN port that is already set up stays enabled with its name, protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports and shows a `Keep CAN n enabled` switch for each
 - To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and its signals are switched off; their entities become unavailable and can be deleted from the entity settings. The protocol and profiles are remembered, and the port is picked up again if it reports in a later `Configure`
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
 - A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can be selected from recorded frames, or in a later `Configure` with the ECU on
@@ -223,7 +225,7 @@ After updates, restart Home Assistant and rerun the integration options flow to 
 
 Diagnostics payload includes:
 
-- Config values: device name, selected signals, port configs
+- Config values: device name, selected signals, port configs (with the port names)
 - Whether the Senquip is online and when its latest payload arrived (`online`, `last_payload_received`). The current values and the CAN frames are those of that payload, however long ago it came
 - Current values
 - Per-port CAN frame summaries including protocol and known/unknown frame counts, and whether the port has current data (`available`)
@@ -238,7 +240,7 @@ The download can be posted in a public issue. These are replaced with `**REDACTE
 - The content of CAN messages that identify an engine, an ECU or a vessel, or give a position. J1939: address claimed, commanded address, ECU identification, driver's identification, component identification, the VIN and vehicle position. NMEA 2000: product and configuration information, the engine's static parameters (they hold its VIN), position, navigation, routes and waypoints, man overboard, station reports (tide, weather, buoy), AIS and DSC. A signal that a profile decodes from one of these messages is hidden with it. A message that a profile reads a VIN, a serial number or a position from is hidden as well
 - All multi-packet J1939 data. The integration receives one packet of a message at a time, so it cannot tell part of a fault list from part of a VIN. What each sender announced is kept
 
-The device name is kept. So is every CAN message not listed above, among them proprietary messages and messages with an 11-bit ID. CAN data is shown exactly as received. Read the file before posting it if the name, an event message, a custom parameter or such a message holds something private.
+The device name and the port names are kept. So is every CAN message not listed above, among them proprietary messages and messages with an 11-bit ID. CAN data is shown exactly as received. Read the file before posting it if a name, an event message, a custom parameter or such a message holds something private.
 
 ## Debugging
 

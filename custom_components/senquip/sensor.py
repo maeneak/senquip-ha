@@ -28,7 +28,7 @@ from .const import (
     MAX_STATE_LENGTH,
     SensorMeta,
 )
-from .device import signal_device_info
+from .device import port_names, signal_device_info
 from .entity import SenquipEntity
 from .fault_history import (
     FAULT_HISTORY_SAVE_DELAY,
@@ -99,6 +99,7 @@ async def async_setup_entry(
     device_name: str = entry.data[CONF_DEVICE_NAME]
     selected: list[str] = entry.data[CONF_SELECTED_SIGNALS]
     via_device_id = coordinator.base_device_registry_id
+    names = port_names(entry)
 
     entities: list[SensorEntity] = []
     for sensor_key in selected:
@@ -111,6 +112,7 @@ async def async_setup_entry(
                 device_id=device_id,
                 device_name=device_name,
                 via_device_id=via_device_id,
+                port_names=names,
             )
         )
 
@@ -122,7 +124,7 @@ async def async_setup_entry(
         if any(key.startswith(dm1_prefix) for key in selected):
             entities.append(
                 SenquipDM1FaultHistorySensor(
-                    coordinator, port_id, device_id, device_name, via_device_id
+                    coordinator, port_id, device_id, names.get(port_id, device_name), via_device_id
                 )
             )
 
@@ -141,6 +143,7 @@ class SenquipSensorEntity(SenquipEntity, SensorEntity):
         device_id: str,
         device_name: str,
         via_device_id: str | None = None,
+        port_names: dict[str, str] | None = None,
     ) -> None:
         super().__init__(coordinator)
         self._sensor_key = sensor_key
@@ -174,7 +177,7 @@ class SenquipSensorEntity(SenquipEntity, SensorEntity):
             self._attr_options = sensor_meta.options
 
         self._attr_device_info = signal_device_info(
-            sensor_key, device_id, device_name, via_device_id
+            sensor_key, device_id, device_name, via_device_id, port_names
         )
 
     @property
@@ -251,18 +254,19 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
         coordinator: SenquipDataCoordinator,
         port_id: str,
         device_id: str,
-        device_name: str,
+        port_name: str,
         via_device_id: str | None = None,
     ) -> None:
         super().__init__(coordinator)
         self._port_id = port_id
         self._device_id = device_id
-        self._device_name = device_name
+        # The port's own name, or the Senquip's when it has none
+        self._device_name = port_name
         signal_key = f"can.{port_id}.j1939.dm1.fault_history"
         self._attr_unique_id = f"{device_id}_{signal_key}"
         self._attr_name = "DM1 Fault History"
         self._attr_device_info = signal_device_info(
-            signal_key, device_id, device_name, via_device_id
+            signal_key, device_id, port_name, via_device_id
         )
         self._log = DM1FaultLog()
         self._store: Store = Store(

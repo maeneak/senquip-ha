@@ -19,16 +19,20 @@
             },
             "configure_ports": {
                 "title": "Configure Ports",
-                "description": "Configure active CAN ports by selecting the protocol and optional profile overlays. Only profiles matching the selected protocol will be applied.",
+                "description": "Name each active CAN port, and select its protocol and optional profile overlays. Only profiles matching the selected protocol will be applied.",
                 "data": {
                     "port_configs": "Port Configuration",
+                    "name_can1": "CAN 1 Name",
                     "protocol_can1": "CAN 1 Protocol",
+                    "name_can2": "CAN 2 Name",
                     "protocol_can2": "CAN 2 Protocol",
                     "profiles_can1": "CAN 1 Profiles",
                     "profiles_can2": "CAN 2 Profiles"
                 },
                 "data_description": {
+                    "name_can1": "What is connected to CAN 1, for example \"Main engine\". The port's device is called this, and its entities are named after it. Leave empty to use the Senquip's name.",
                     "protocol_can1": "Select the CAN protocol for CAN 1 port",
+                    "name_can2": "What is connected to CAN 2, for example \"Main engine\". The port's device is called this, and its entities are named after it. Leave empty to use the Senquip's name.",
                     "protocol_can2": "Select the CAN protocol for CAN 2 port",
                     "profiles_can1": "Select profile overlays for CAN 1. Profiles not matching the selected protocol are ignored.",
                     "profiles_can2": "Select profile overlays for CAN 2. Profiles not matching the selected protocol are ignored."
@@ -78,10 +82,12 @@
             },
             "configure_ports": {
                 "title": "Configure Ports",
-                "description": "Configure active CAN ports by selecting the protocol and optional profile overlays. Only profiles matching the selected protocol will be applied.\n\n{silent_ports}\n\n{history_note}",
+                "description": "Name each active CAN port, and select its protocol and optional profile overlays. Only profiles matching the selected protocol will be applied.\n\n{silent_ports}\n\n{history_note}",
                 "data": {
                     "port_configs": "Port Configuration",
+                    "name_can1": "CAN 1 Name",
                     "protocol_can1": "CAN 1 Protocol",
+                    "name_can2": "CAN 2 Name",
                     "protocol_can2": "CAN 2 Protocol",
                     "profiles_can1": "CAN 1 Profiles",
                     "profiles_can2": "CAN 2 Profiles",
@@ -92,7 +98,9 @@
                     "forget_can_history": "Forget recorded CAN frames"
                 },
                 "data_description": {
+                    "name_can1": "What is connected to CAN 1, for example \"Main engine\". The port's device is called this, and its entities are named after it. Leave empty to use the Senquip's name. A device you have renamed in Home Assistant keeps that name.",
                     "protocol_can1": "Select the CAN protocol for CAN 1 port",
+                    "name_can2": "What is connected to CAN 2, for example \"Main engine\". The port's device is called this, and its entities are named after it. Leave empty to use the Senquip's name. A device you have renamed in Home Assistant keeps that name.",
                     "protocol_can2": "Select the CAN protocol for CAN 2 port",
                     "profiles_can1": "Select profile overlays for CAN 1. Profiles not matching the selected protocol are ignored.",
                     "profiles_can2": "Select profile overlays for CAN 2. Profiles not matching the selected protocol are ignored.",
