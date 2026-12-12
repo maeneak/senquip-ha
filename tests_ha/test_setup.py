@@ -12,15 +12,18 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.senquip.can_catalogue import can_catalogue_store_key
-from custom_components.senquip.const import CONF_SELECTED_SIGNALS, DOMAIN
+from custom_components.senquip.const import CONF_SELECTED_SIGNALS, DOMAIN, held_totals_store_key
 from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.fault_history import fault_history_store_key
 from support import (
     DEVICE,
+    ENGINE_HOURS,
     ENGINE_ON,
     ENGINE_ON_WITH_FAULT,
+    SELECTED,
     TOPIC,
     add_entry,
+    engine_on_at_hours,
     entry_data,
     errors,
     set_up,
@@ -208,23 +211,26 @@ async def test_reload_keeps_the_entities_and_goes_on_reading(hass: HomeAssistant
 async def test_removing_the_entry_deletes_what_it_stored(
     hass: HomeAssistant, mqtt, tmp_path: Path
 ) -> None:
-    entry = add_entry(hass)
+    entry = add_entry(hass, entry_data([*SELECTED, ENGINE_HOURS]))
     await set_up(hass, entry)
     mqtt.publish(TOPIC, ENGINE_ON_WITH_FAULT)
+    mqtt.publish(TOPIC, engine_on_at_hours(1000.5))
     await hass.async_block_till_done()
-    # Unloading writes the recorded CAN frames and the fault log at once
+    # Unloading writes the recorded CAN frames, the fault log and the held
+    # totals at once
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     stored = [
         tmp_path / ".storage" / can_catalogue_store_key(DEVICE),
         tmp_path / ".storage" / fault_history_store_key(DEVICE, "can2"),
+        tmp_path / ".storage" / held_totals_store_key(DEVICE),
     ]
-    assert [path.exists() for path in stored] == [True, True]
+    assert [path.exists() for path in stored] == [True, True, True]
 
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert [path.exists() for path in stored] == [False, False]
+    assert [path.exists() for path in stored] == [False, False, False]
     assert sorted(p.name for p in (tmp_path / ".storage").glob("senquip.*")) == []
 
 

@@ -40,6 +40,8 @@ from .const import (
     DEVICE_TIMEOUT_SETTLED_SAMPLES,
     DEVICE_TIMEOUT_UNSETTLED_MAX,
     HELD_TOTAL_RISES,
+    HELD_TOTALS_SAVE_DELAY,
+    HELD_TOTALS_STORE_VERSION,
     KNOWN_INTERNAL_SENSORS,
     PAYLOAD_CLOCK_BEHIND,
     PAYLOAD_CLOCK_RESET,
@@ -47,6 +49,7 @@ from .const import (
     TOTAL_INCREASING_REGRESSION_TOLERANCE,
     SensorStateClass,
     deserialize_port_configs,
+    held_totals_store_key,
 )
 from .payloads import can_frames, own_payload, payload_ts
 
@@ -120,7 +123,8 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._foreign_device_ids: set[str] = set()
         # Last accepted value of each running total. Kept while its port is
         # unavailable, so a slightly lower reading after an ECU restart is
-        # still recognised as a regression
+        # still recognised as a regression. Saved to .storage, so that it is
+        # kept across a restart of Home Assistant and a reload as well
         self._held_totals: dict[str, Any] = {}
         # Running totals reading below the held one: the reading, and how
         # many times it has risen since the hold began
@@ -143,6 +147,14 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._catalogue_save_pending = False
         self._catalogue_pruned_at: datetime | None = None
+        self._held_totals_store: Store = Store(
+            hass,
+            HELD_TOTALS_STORE_VERSION,
+            held_totals_store_key(self._device_id),
+            atomic_writes=True,
+        )
+        # Whether a held total has changed since the last write
+        self._held_totals_save_pending = False
 
     async def async_load_can_catalogue(self) -> None:
         """Load recorded CAN frames. A failure starts an empty catalogue."""
@@ -183,6 +195,52 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _catalogue_data(self) -> dict[str, Any]:
         self._catalogue_save_pending = False
         return self.can_catalogue.as_dict()
+
+    async def async_load_held_totals(self) -> None:
+        """Take over the running totals held before a restart or a reload.
+
+        Called before the subscription, so that the first reading is already
+        compared with them. A total whose signal is no longer selected is
+        dropped. A failure starts with none held.
+        """
+        try:
+            stored = await self._held_totals_store.async_load()
+        except Exception:  # noqa: BLE001 - never block setup on the held totals
+            _LOGGER.exception("Could not load the held running totals for %s", self._device_id)
+            return
+        totals = stored.get("totals") if isinstance(stored, dict) else None
+        if not isinstance(totals, dict):
+            return
+        for key, value in totals.items():
+            if key in self._selected and self._is_numeric_state_value(value):
+                self._held_totals[key] = value
+
+    async def async_save_held_totals(self) -> None:
+        """Write the held totals now, if any has changed since the last write.
+
+        The write replaces the delayed one that is pending.
+        """
+        if not self._held_totals_save_pending:
+            return
+        self._held_totals_save_pending = False
+        await self._held_totals_store.async_save(self._held_totals_data())
+
+    def _schedule_held_totals_save(self) -> None:
+        # As for the catalogue: a delayed save's timer restarts on every call,
+        # and a running engine changes its totals with every payload
+        if self._held_totals_save_pending:
+            return
+        self._held_totals_save_pending = True
+        self._held_totals_store.async_delay_save(
+            self._pending_held_totals, HELD_TOTALS_SAVE_DELAY
+        )
+
+    def _pending_held_totals(self) -> dict[str, Any]:
+        self._held_totals_save_pending = False
+        return self._held_totals_data()
+
+    def _held_totals_data(self) -> dict[str, Any]:
+        return {"totals": dict(self._held_totals)}
 
     def _record_can_frames(self, payload: dict[str, Any]) -> None:
         """Add a payload's CAN frames to the catalogue. Never raises."""
@@ -518,7 +576,9 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # Publish the held total: the key may be gone from the data
                     sanitized[key] = held
                     continue
-                self._held_totals[key] = value
+                if self._held_totals.get(key) != value:
+                    self._held_totals[key] = value
+                    self._schedule_held_totals_save()
                 self._lower_totals.pop(key, None)
             sanitized[key] = value
         return sanitized

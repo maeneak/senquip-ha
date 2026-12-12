@@ -2,19 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from unittest.mock import MagicMock
 
+import pytest
+
+from custom_components.senquip import _async_stop_coordinator, async_remove_entry
 from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_PORT_CONFIGS,
     CONF_SELECTED_SIGNALS,
     HELD_TOTAL_RISES,
+    HELD_TOTALS_SAVE_DELAY,
     SensorMeta,
     SensorStateClass,
+    held_totals_store_key,
 )
-from tests.ha_stubs import ConfigEntry, _MQTTModels
+from tests.ha_stubs import ConfigEntry, Store, _MQTTModels
+
+
+@pytest.fixture(autouse=True)
+def _empty_storage():
+    """The stub .storage is shared by every test."""
+    Store.saved.clear()
+    yield
+    Store.saved.clear()
 
 
 def _build_coordinator(selected_signals: list[str]) -> SenquipDataCoordinator:
@@ -462,3 +477,149 @@ def test_a_falling_lower_total_starts_the_count_again():
     shown = _feed(coordinator, stub, [5000.0, None, *rising, 4799.0, 4799.5])
     assert set(shown[2:]) == {5000.0}
 
+
+# ── Running totals across a restart of Home Assistant ───────────────────
+
+TOTALS_KEY = held_totals_store_key("DEV1")
+
+
+def _started_again(stub: _TotalProtocolStub) -> SenquipDataCoordinator:
+    """A new coordinator for the same Senquip, as after a restart or a reload."""
+    coordinator = _build_coordinator([stub.KEY])
+    coordinator._can_runtime = {"can1": (stub, None)}
+    asyncio.run(coordinator.async_load_held_totals())
+    return coordinator
+
+
+def test_total_is_held_across_a_restart():
+    """Home Assistant restarts while the engine is off, and the ECU comes
+    back half a litre lower."""
+    coordinator, stub = _total_coordinator()
+    _feed(coordinator, stub, [48210.5, None])
+    asyncio.run(_async_stop_coordinator(coordinator))
+
+    again = _started_again(stub)
+
+    assert _feed(again, stub, [48210.0, 48210.5, 48211.0]) == [48210.5, 48210.5, 48211.0]
+
+
+def test_after_a_power_cut_the_total_of_the_last_write_is_held():
+    """Nothing is written when the power goes: the hold is as old as the last write."""
+    coordinator, stub = _total_coordinator()
+    _feed(coordinator, stub, [48210.5])
+    coordinator._held_totals_store.flush()  # the delayed save is written
+    _feed(coordinator, stub, [48211.5])  # ...and this one never is
+
+    again = _started_again(stub)
+
+    assert _feed(again, stub, [48210.0, 48211.0]) == [48210.5, 48211.0]
+
+
+def test_totals_that_keep_changing_are_written_once_per_delay():
+    """Home Assistant restarts a delayed save's timer on every call, so a
+    running engine would put the write off for as long as it runs."""
+    coordinator, stub = _total_coordinator()
+    store = coordinator._held_totals_store
+
+    _feed(coordinator, stub, [100.0, 100.5, 101.0])
+    assert (store.save_calls, store.delay) == (1, HELD_TOTALS_SAVE_DELAY)
+    store.flush()
+    assert Store.saved[TOTALS_KEY] == {"totals": {stub.KEY: 101.0}}  # as it is when written
+
+    _feed(coordinator, stub, [101.0])  # the same reading: nothing to write
+    assert store.save_calls == 1
+    _feed(coordinator, stub, [101.5, 102.0])
+    assert store.save_calls == 2
+
+
+def test_stopping_writes_the_totals_at_once_if_one_has_changed():
+    coordinator, stub = _total_coordinator()
+    asyncio.run(_async_stop_coordinator(coordinator))
+    assert TOTALS_KEY not in Store.saved  # none held: no file
+
+    _feed(coordinator, stub, [100.0])
+    asyncio.run(_async_stop_coordinator(coordinator))
+    assert Store.saved[TOTALS_KEY] == {"totals": {stub.KEY: 100.0}}
+
+    # Written, and nothing has changed since
+    del Store.saved[TOTALS_KEY]
+    asyncio.run(_async_stop_coordinator(coordinator))
+    assert TOTALS_KEY not in Store.saved
+
+
+def test_a_held_total_is_not_written_while_a_lower_reading_is_refused():
+    coordinator, stub = _total_coordinator()
+    _feed(coordinator, stub, [5000.0])
+    coordinator._held_totals_store.flush()
+
+    _feed(coordinator, stub, [4999.5, 4999.5])
+
+    assert coordinator._held_totals_store.save_calls == 1
+
+
+def test_a_total_whose_signal_is_no_longer_selected_is_dropped():
+    stub = _TotalProtocolStub()
+    Store.saved[TOTALS_KEY] = {"totals": {stub.KEY: 500.0, "can.can1.j1939.spn247": 9.0}}
+
+    assert _started_again(stub)._held_totals == {stub.KEY: 500.0}
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        None,
+        [],
+        "totals",
+        {},
+        {"totals": [_TotalProtocolStub.KEY]},
+        {"totals": {_TotalProtocolStub.KEY: "48210.5"}},
+        {"totals": {_TotalProtocolStub.KEY: True}},
+        {"totals": {_TotalProtocolStub.KEY: None}},
+        {"totals": {_TotalProtocolStub.KEY: float("nan")}},
+    ],
+)
+def test_stored_totals_that_cannot_be_used_are_left_out(stored):
+    stub = _TotalProtocolStub()
+    if stored is not None:
+        Store.saved[TOTALS_KEY] = stored
+
+    again = _started_again(stub)
+
+    assert again._held_totals == {}
+    assert _feed(again, stub, [48210.0]) == [48210.0]
+
+
+def test_totals_that_cannot_be_read_do_not_stop_the_setup(caplog):
+    coordinator, _ = _total_coordinator()
+
+    async def unreadable():
+        raise OSError("no such disk")
+
+    coordinator._held_totals_store.async_load = unreadable
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(coordinator.async_load_held_totals())
+
+    assert coordinator._held_totals == {}
+    assert "held running totals for DEV1" in caplog.text
+
+
+def test_totals_that_cannot_be_written_do_not_stop_the_unload(caplog):
+    coordinator, stub = _total_coordinator()
+    _feed(coordinator, stub, [100.0])
+
+    async def unwritable(_data):
+        raise OSError("disk full")
+
+    coordinator._held_totals_store.async_save = unwritable
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(_async_stop_coordinator(coordinator))
+
+    assert "Could not save the held running totals" in caplog.text
+
+
+def test_removing_the_entry_deletes_the_held_totals():
+    Store.saved[TOTALS_KEY] = {"totals": {"can.can1.j1939.spn250": 500.0}}
+
+    asyncio.run(async_remove_entry(MagicMock(), ConfigEntry(data={CONF_DEVICE_ID: "DEV1"})))
+
+    assert TOTALS_KEY not in Store.saved

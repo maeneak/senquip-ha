@@ -23,8 +23,10 @@ from .const import (
     CONF_SELECTED_SIGNALS,
     CONFIG_ENTRY_VERSION,
     DOMAIN,
+    HELD_TOTALS_STORE_VERSION,
     PLATFORMS,
     deserialize_port_configs,
+    held_totals_store_key,
 )
 from .coordinator import SenquipConfigEntry, SenquipDataCoordinator
 from .device import async_register_base_device
@@ -251,6 +253,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> b
     )
     coordinator = SenquipDataCoordinator(hass, entry, available_profiles)
     await coordinator.async_load_can_catalogue()
+    await coordinator.async_load_held_totals()
     try:
         await coordinator.async_subscribe()
         # Once, and before the platforms: a port sub-device can only link to a
@@ -277,6 +280,10 @@ async def _async_stop_coordinator(coordinator: SenquipDataCoordinator) -> None:
         await coordinator.async_save_can_catalogue()
     except Exception:  # noqa: BLE001 - stopping must not fail on the history
         _LOGGER.exception("Could not save CAN frame history")
+    try:
+        await coordinator.async_save_held_totals()
+    except Exception:  # noqa: BLE001 - nor on the held totals
+        _LOGGER.exception("Could not save the held running totals")
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> bool:
@@ -291,12 +298,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete persisted DM1 fault logs and CAN frame history with the entry."""
+    """Delete what the entry saved: fault logs, CAN frame history, held totals."""
     device_id = entry.data.get(CONF_DEVICE_ID)
     if not device_id:
         return
     await Store(
         hass, CAN_CATALOGUE_STORE_VERSION, can_catalogue_store_key(device_id), atomic_writes=True
+    ).async_remove()
+    await Store(
+        hass, HELD_TOTALS_STORE_VERSION, held_totals_store_key(device_id), atomic_writes=True
     ).async_remove()
     for port_id in CAN_PORTS:
         for key in (
