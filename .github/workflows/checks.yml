@@ -29,3 +29,14 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements_test.txt
       - run: pytest tests/
+
+  # Checks the repository as HACS sees it on GitHub: the latest release, or
+  # the default branch while there is none. In a pull request it therefore
+  # reports on what is already published, not on the change
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration

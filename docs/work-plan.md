@@ -59,8 +59,8 @@ Investigated and not planned:
 - [x] **`hacs.json`.** Drop the keys the Marketplace no longer reads (`domains`, `iot_class`, `render_readme`).
 - [x] **Remove `strings.json`.** A custom integration is read only from `translations/en.json`.
 - [x] **Brand icon** in `custom_components/senquip/brand/`.
-- [ ] **Repository description and topics,** then add the HACS validation action to the checks.
-- [ ] **First tagged release.** The tag matches the manifest version and carries release notes. Move the change history out of the README into the releases.
+- [x] **Repository description and topics,** then add the HACS validation action to the checks.
+- [x] **First tagged release.** The tag matches the manifest version and carries release notes. Move the change history out of the README into the releases. Versions before 0.12.1 were never tagged, so the notes of 0.12.1 carry theirs.
 
 ## Phase 3: foundation
 

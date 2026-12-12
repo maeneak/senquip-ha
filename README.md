@@ -6,6 +6,8 @@ A custom [Home Assistant](https://www.home-assistant.io/) integration for [Senqu
 
 The integration subscribes to MQTT telemetry, supports protocol-based CAN decoding, and exposes selected signals as Home Assistant sensor entities.
 
+What changed in each version, and what to check when updating, is in the [release notes](https://github.com/maeneak/senquip-ha/releases).
+
 ## Features
 
 - MQTT push model (no polling)
@@ -29,36 +31,22 @@ The integration subscribes to MQTT telemetry, supports protocol-based CAN decodi
   - `Engine Starter Mode` (SPN 1675): start not requested, starter active, start finished, or why a start is inhibited (engine running, not ready, driveline engaged, immobilizer, starter over-temperature, unknown)
   - `Source Address of Controlling Device` (SPN 1483): which controller is commanding the engine (e.g. `39` = 0x27, the MAN control system)
   - Existing entries pick these up via the options flow (`Configure` -> rediscover -> select the new signals)
-  - SPN 1483 was previously named `Source Address of Engine Controller` and recorded as a measurement. If you had it selected, Home Assistant reports that its state class was removed: fix it once from the repair prompt or `Developer Tools -> Statistics`
 - MAN D2862 gearbox status (PGN 65308) shows `Not Reported` when the engine sets none of the neutral / forward / reverse flags
-- More standard J1939 signals, found on the Cummins QSB4.5 gensets (0.9.0):
+- More standard J1939 signals, found on the Cummins QSB4.5 gensets:
   - `Engine Operating State` (EOI, PGN 64914, SPN 3543): Engine Stopped, Pre-Start, Starting, Warm-Up, Running, Cool-Down, Engine Stopping, Post-Run
   - `Engine Protection System has Shutdown Engine` and `Engine Protection System Approaching Shutdown` (SHUTDN, PGN 65252, SPNs 1110 / 1109): No / Yes
   - `Water In Fuel Indicator` (PGN 65279, SPN 97): No / Yes. The Cummins only sends this frame now and then, so it may be missing from a discovery sample; once selected it is kept
   - `Service-Only Fault` and `Service-Only Fault Count` (DM53, PGN 64721): active faults that light no lamp and so never appear in DM1 (for example SPN 3597 FMI 2, Cummins fault 1117 "Power Supply Lost With Ignition On"). Offered only when the ECU sends DM53; a multi-packet DM53 is counted but not described, like DM1. A source missing from more than 5 payloads is dropped; with none left the fault shows `No DM53 Received` and the count keeps its last value, as for DM1
-- 2- and 4-byte values that J1939 marks as reserved, error or not available (above `0xFAFF` / `0xFAFFFFFF`) are shown as unknown. Before 0.9.0 only the top two raw values were caught, so e.g. a not-available exhaust temperature (raw `0xFF00`) showed as 1767 °C. 1-byte values are only checked for error (`0xFE`) and not available (`0xFF`), since some (e.g. source addresses 251-253) use the whole range
-- Upgrading to 0.9.0: if you had selected PGN 64914, 65252, 65279 or 64721 as a raw `Unknown PGN` signal, it stops updating because those frames are now decoded (64721 as the Service-Only Fault signals). Run `Configure` to drop it and select the decoded signals instead
-- Vehicle Electrical Power (VEP1, PGN 65271) follows the J1939-71 layout from 0.11.1: `Net Battery Current` (SPN 114, byte 1), `Alternator Current` (SPN 115, byte 2), `Charging System Potential` (SPN 167, bytes 3-4), `Battery Potential` (SPN 168, bytes 5-6) and `Keyswitch Battery Potential` (SPN 158, bytes 7-8). Earlier versions read the voltages two bytes late, so an ECU's battery voltage (for example on the Cummins gensets) was named `Charging System Potential`, and read the currents as 2-byte values
-- Upgrading to 0.11.1: on ports that use the built-in table, a selected `Charging System Potential` becomes `Battery Potential` and a selected `Battery Potential` becomes `Keyswitch Battery Potential`, each still reading the same bytes. This is done once, when Home Assistant starts with the new version. The entities keep their entity ID, history and any name you gave them; the entity ID still says `charging_system_potential` unless you rename it. Ports with the MAN D2862 profile are not changed. A port that uses a profile whose file cannot be read at that moment is also left as it is, with a warning in the log, because the profile may define these signals itself; if its `Vehicle Electrical Power` signals then read wrong, select them again in `Configure`. After a downgrade to 0.11.0 these signals read the wrong bytes until you upgrade again; do not select them again in `Configure` while on 0.11.0, since they are not renumbered a second time
-- Fuel Consumption (LFC, PGN 65257) and Time/Date (TD, PGN 65254) follow the J1939-71 layout from 0.11.2: `Engine Trip Fuel` (SPN 182) in bytes 1-4 and `Engine Total Fuel Used` (SPN 250) in bytes 5-8, `Month` (SPN 963) in byte 4 and `Day` (SPN 962) in byte 5. Earlier versions had each pair the wrong way round on ports that use the built-in table; the MAN D2862 profile was already right
-- Upgrading to 0.11.2: on ports that use the built-in table, `Engine Total Fuel Used` and `Engine Trip Fuel` exchange values. `Day` and `Month` each read the other's byte before, so both showed wrong figures (on 7 December: `Day` 3, `Month` 28) and are now right. Each sensor now shows what its name says; nothing is renamed, and a fuel sensor's history from before the upgrade belongs to the other signal. Where trip and total fuel differ, both sensors' long-term statistics show a one-time step at the upgrade (an ECU that sends the same figure for both, like the Cummins gensets, shows no change)
-- If the MQTT integration is not available when Home Assistant starts, setup is tried again until it is (0.11.3). Earlier versions loaded the device without a subscription, and its sensors stayed unavailable until the integration was reloaded by hand
-- On Home Assistant 2026.9 and newer, every selected sensor is added (0.11.4). With DM1 selected on both CAN ports, earlier versions lost the second port's `DM1 Fault History` sensor: it stayed unavailable and the log showed `Error adding entity None for domain sensor with platform senquip`
-- A `Running` binary sensor on each CAN port (0.12.0), called `Device Active` before. It is on while the engine speed is above zero, so it is off with the ignition on and the engine stopped. A port that has never reported an engine speed is on while it has data. The entity keeps its ID and history, and a name you gave it yourself is kept
-- Running totals such as `Engine Total Fuel Used` no longer step back when an ECU returns from a power-down reporting slightly less than before (0.12.0). The last total is held until the reading passes it. A drop of more than 10% still counts as a new count. A lower reading that goes on counting for ten counts without catching up is taken as the real figure, with a warning in the log: that is a replaced or corrected ECU. The held total does not survive a restart of Home Assistant
-- A Senquip that publishes less often than every 30 seconds is no longer shown offline between messages (0.12.0). It is given three of its own publish intervals, and never less than 30 seconds. After a restart of Home Assistant the interval has to be measured again: such a Senquip shows offline once, until its second message. Until three intervals are measured it is given at most five minutes, so one that publishes less often than that shows offline between its first four messages
-- Setup says why it could not read a Senquip (0.12.0): already set up, no message on the topic, MQTT not set up, or a message that is not Senquip data. A message without a device ID is refused. `Configure` waits for this Senquip's own message, and says so when the topic only carries another Senquip's. Earlier versions reported these as `No data was received within 60 seconds`
-- Adding a Senquip before the MQTT integration is set up no longer freezes Home Assistant (0.12.0). Earlier versions retried discovery without end, and Home Assistant stopped responding until it was restarted
-- A batched message uses its newest payload, and a payload from another Senquip on the same topic is ignored with one warning in the log (0.12.0)
-- The diagnostics download hides the device ID, MQTT topic, addresses, position and the CAN messages that carry an identity or a position (0.12.1). See [Diagnostics](#diagnostics)
-- `Transmission Oil Pressure` reads four times higher, which is correct (0.12.1). It was decoded on the engine oil pressure scale, so a gearbox at about 18 bar showed 4.6 bar. History recorded before the update keeps the old figures. `Particulate Trap Inlet Pressure` had the wrong scale too, and `Exhaust Gas Temperature` was read one byte early
-- A Senquip value that is text gets a working sensor (0.12.1). Apart from the IP address and the device state, every value was set up as a number, so the sensor of a text value, such as a custom parameter set by a script, stayed unavailable and Home Assistant logged an error on every message. It now shows the text. A value that has been a number since Home Assistant started stays a number sensor and shows `Unknown` while it is text; so does a sensor with a unit, such as a voltage. Text longer than 255 characters, the most a state can hold, is cut to fit
-- Setup reads the newest payload of a batched message, as the sensors do (0.12.1). It read the oldest, which may name no device or date from before the engines were started
-- A Senquip whose clock is set back by less than a day is followed after three messages (0.12.1). Before, no publish interval was measured until the clock caught up. If Home Assistant was restarted in that time, a Senquip that publishes less often than every 30 seconds was shown offline between messages
-- A CAN frame list that holds something other than frames no longer stops the message from being read (0.12.1). The well-formed frames and the other values are used
+- 2- and 4-byte values that J1939 marks as reserved, error or not available (above `0xFAFF` / `0xFAFFFFFF`) are shown as unknown. 1-byte values are only checked for error (`0xFE`) and not available (`0xFF`), since some (e.g. source addresses 251-253) use the whole range
+- A `Running` binary sensor on each CAN port. It is on while the engine speed is above zero, so it is off with the ignition on and the engine stopped. A port that has never reported an engine speed is on while it has data
+- Running totals such as `Engine Total Fuel Used` do not step back when an ECU returns from a power-down reporting slightly less than before. The last total is held until the reading passes it. A drop of more than 10% counts as a new count. A lower reading that goes on counting for ten counts without catching up is taken as the real figure, with a warning in the log: that is a replaced or corrected ECU. The held total does not survive a restart of Home Assistant
+- A Senquip is shown offline after three of its own publish intervals without a message, and never sooner than 30 seconds. After a restart of Home Assistant the interval has to be measured again: a Senquip that publishes less often than every 30 seconds shows offline once, until its second message. Until three intervals are measured it is given at most five minutes, so one that publishes less often than that shows offline between its first four messages
+- A batched message uses its newest payload, and a payload from another Senquip on the same topic is ignored with one warning in the log
+- A Senquip value that is text is shown as text. A value that has been a number since Home Assistant started stays a number sensor and shows `Unknown` while it is text; so does a sensor with a unit, such as a voltage. Text longer than 255 characters, the most a state can hold, is cut to fit
+- If the MQTT integration is not available when Home Assistant starts, setup is tried again until it is
 - Profile overlays for CAN protocols via `custom_components/senquip/can_profiles/`
 - Options flow to rediscover and reconfigure protocols/signals without removing the integration (see [Changing signals later](#changing-signals-later))
-- CAN frame history (0.10.0): the integration records the CAN frames it receives, so `Configure` can offer CAN signals while the engines are off (see [Recorded CAN frames](#recorded-can-frames))
+- CAN frame history: the integration records the CAN frames it receives, so `Configure` can offer CAN signals while the engines are off (see [Recorded CAN frames](#recorded-can-frames))
 - Diagnostics output includes `selected_signals`, `port_configs`, protocol-specific CAN summaries, and how many CAN frames are recorded per port
 
 ## Fault events
@@ -139,18 +127,16 @@ A CAN port only appears in the payload while something on that bus is transmitti
 
 ### Changing signals later
 
-Use `Configure` on the integration entry to rediscover the device, change CAN protocols or profiles, and add or remove signals. Discovery samples one payload, so a port or signal can be missing from it, for example when an engine ECU is powered off or a fault frame is not being sent at that moment. From 0.8.1:
+Use `Configure` on the integration entry to rediscover the device, change CAN protocols or profiles, and add or remove signals. Discovery samples one payload, so a port or signal can be missing from it, for example when an engine ECU is powered off or a fault frame is not being sent at that moment. So:
 
 - A CAN port that is already set up stays enabled with its protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports and shows a `Keep CAN n enabled` switch for each
 - To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and its signals are switched off; their entities become unavailable and can be deleted from the entity settings. The protocol and profiles are remembered, and the port is picked up again if it reports in a later `Configure`
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
-- A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can be selected from recorded frames (0.10.0), or in a later `Configure` with the ECU on
-
-Before 0.8.1, running `Configure` while an engine ECU was powered off switched that CAN port off and deselected its signals, leaving all of its entities unavailable. If that happened, run `Configure` again with the ECU powered, select the port's profile in `Configure Ports`, and tick its signals again: the entities come back with their old entity IDs and history.
+- A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can be selected from recorded frames, or in a later `Configure` with the ECU on
 
 ### Recorded CAN frames
 
-From 0.10.0 the integration keeps the latest frame of each CAN ID it receives on CAN 1 and CAN 2, whether or not the port is set up. `Configure` decodes these recorded frames together with the live sample, so CAN signals can be chosen outside engine running hours:
+The integration keeps the latest frame of each CAN ID it receives on CAN 1 and CAN 2, whether or not the port is set up. `Configure` decodes these recorded frames together with the live sample, so CAN signals can be chosen outside engine running hours:
 
 - Signals that are not in the live sample but are in a recorded frame are listed with the value from that frame and when it was last seen, for example `CAN2: Engine Speed (EEC1) (1486.0 rpm, last seen 3 days ago)`. Where the live sample has the same signal, the live value is shown
 - Frames are recorded raw, so changing a port's protocol or profiles in `Configure Ports` decodes them again with the new settings
@@ -174,16 +160,6 @@ For a J1939 port, the diagnostics download (`can_frame_history.<port>.undecoded`
 Where one source sends a PGN under several CAN IDs (another priority, or to several destinations), its most recently seen frame is used.
 
 Network frames (TP.CM, TP.DT, ETP.CM, ETP.DT, Request, Request2, Transfer, Address Claim, Commanded Address, ACK), DM1 and DM53 are left out. Only one sample per CAN ID is recorded, so a field that happens to be all 1s at that moment is not found, and the report cannot say what a field means; that still needs the Digital Annex or the maker's document.
-
-## Important Breaking Change
-
-This refactor intentionally changed config schema and signal keys:
-
-- `selected_sensors` -> `selected_signals`
-- `j1939_profiles` -> `port_configs`
-- Legacy signal keys (for example `can1.spn190`) -> canonical keys (for example `can.can1.j1939.spn190`)
-
-No migration/backward compatibility is provided for old entries.
 
 ## CAN Profiles
 
@@ -221,7 +197,7 @@ The optional `dm1` section configures manufacturer-specific DM1 decoding:
 }
 ```
 
-- `spn_encoding`: `little_endian` (J1939-73 standard, default) or `big_endian` (SPN packed most significant byte first). The MAN D2862 PDF's worked example implies `big_endian`, but the engines in service send the standard layout, so the bundled MAN profile uses `little_endian`. Fault history entries logged before 0.8.0 from the MAN profile's sources are corrected to the little-endian SPN (and description) once, when the history is loaded after upgrading. 0.8.0 keeps the history in a new storage file; faults logged after a downgrade to 0.7.0 are not carried back on a later upgrade
+- `spn_encoding`: `little_endian` (J1939-73 standard, default) or `big_endian` (SPN packed most significant byte first). The MAN D2862 PDF's worked example implies `big_endian`, but the engines in service send the standard layout, so the bundled MAN profile uses `little_endian`.
 - `ports`: limit the DM1 options to these ports. Leave it out (or `null`) for all ports using the profile
 - `source_addresses`: limit the DM1 options to DM1 from these J1939 source addresses, so other ECUs on the same bus keep standard decoding. Leave it out (or `null`) for all sources. The bundled MAN profile uses `[0, 1, 39]` (engine #1, engine #2, MAN MCS); add any other MAN ECU address on a shared bus. An empty list, or a value that is not a list of valid entries (port names; integers 0-255), matches nothing rather than everything, so a typo cannot widen the options
 - `custom_fault_spns`: names for proprietary fault SPNs. Only applied to DM1 from the ports and sources above, since proprietary SPNs overlap between manufacturers
@@ -246,7 +222,7 @@ Diagnostics payload includes:
 - Current values
 - Per-port CAN frame summaries including protocol and known/unknown frame counts
 
-From 0.12.1 the download can be posted in a public issue. These are replaced with `**REDACTED**`:
+The download can be posted in a public issue. These are replaced with `**REDACTED**`:
 
 - The device ID, wherever it is written, and the MQTT topic. A Senquip set up before 0.12.0 without a device ID is called `unknown`; that word is left in the text
 - IP and MAC addresses, wherever they are written, and every value whose key names an address, a network, a modem or a SIM (`wifi_ip`, `eth_mac`, `wifi_ssid`, `gsm_imei`, `gsm_ccid` and similar). A version number of four parts looks like an IP address and is replaced too

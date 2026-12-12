@@ -166,6 +166,11 @@ If new HA imports are added, update both stubs and module registration.
 5. Keep profile filtering by `base_protocol` in config flow.
 6. UI text lives only in `custom_components/senquip/translations/en.json`. There is no `strings.json`: a custom integration does not use one.
 7. Tests, scenarios and documents use made-up device IDs (`DEMOPORT1`, `DEMOSTBD1`) and addresses. Do not add real device IDs, addresses, positions or diagnostics downloads to the repository.
+8. The README describes what the integration does now. What changed in a version, and what to check when updating to it, goes in that version's GitHub release notes, not in the README.
+
+## Releases
+
+A release is a GitHub release whose tag equals the manifest `version`, without a `v` (`0.12.1`). HACS offers the releases for install, newest first. To release: raise `version` in `custom_components/senquip/manifest.json` in the pull request that makes the change, merge it, then create the release on `main` with notes written for the people who run the integration: what to check after updating first, then what was fixed and what changed. `.github/workflows/checks.yml` runs hassfest, the tests and the HACS validation on every push to `main`, on pull requests and weekly.
 
 ## Reference Files
 
