@@ -69,6 +69,24 @@ def port_names(entry: ConfigEntry) -> dict[str, str]:
     return {port_id: config.name for port_id, config in configs.items() if config.name}
 
 
+def ports_with_a_device(hass: HomeAssistant, entry: ConfigEntry) -> set[str]:
+    """The ports of an entry that have a device in the registry.
+
+    A port that was set up once keeps its device, and the entities on it,
+    after it is switched off.
+    """
+    prefix = f"{entry.data.get(CONF_DEVICE_ID)}_"
+    ports: set[str] = set()
+    for registered in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id):
+        for domain, identifier in registered.identifiers:
+            if domain != DOMAIN or not str(identifier).startswith(prefix):
+                continue
+            port_id = str(identifier)[len(prefix) :]
+            if port_id in PORT_DISPLAY_NAMES:
+                ports.add(port_id)
+    return ports
+
+
 def base_device_info(device_id: str, device_name: str) -> DeviceInfo:
     """Return DeviceInfo for the Senquip itself."""
     return DeviceInfo(

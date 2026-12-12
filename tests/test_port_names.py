@@ -31,6 +31,7 @@ from custom_components.senquip.const import (
     CONF_SELECTED_SIGNALS,
     DOMAIN,
     EVENT_DM1_FAULT,
+    PORT_NAME_MAX_LENGTH,
     PortConfig,
     build_default_port_configs,
     clean_port_name,
@@ -39,7 +40,7 @@ from custom_components.senquip.const import (
 )
 from custom_components.senquip.diagnostics import REDACTED, async_get_config_entry_diagnostics
 from custom_components.senquip.sensor import SenquipDM1FaultHistorySensor
-from tests.ha_stubs import ConfigEntry, Store, start_options_flow
+from tests.ha_stubs import DEVICE_REGISTRY, ConfigEntry, Store, start_options_flow
 
 DEVICE = "DEMOSTBD1"
 NAME = "Starboard Senquip"
@@ -53,7 +54,9 @@ SELECTED = [
     "can.can2.j1939.spn190",
     "can.can2.j1939.dm1.active_fault",
 ]
-TRANSLATIONS = Path("custom_components/senquip/translations/en.json")
+TRANSLATIONS = (
+    Path(__file__).resolve().parents[1] / "custom_components/senquip/translations/en.json"
+)
 
 
 def _ports(**names: str | None) -> dict[str, PortConfig]:
@@ -517,6 +520,165 @@ def test_a_port_that_the_form_does_not_show_keeps_its_name():
 
     after = _reconfigure(_options_flow(configs), CAN1_ONLY)
     assert after["can2"] == configs["can2"]
+
+
+def test_a_port_that_is_switched_on_again_is_not_renamed():
+    """CAN 2 was set up without a name and then switched off. Its device is
+    still in the registry, called as the Senquip is. Switching the port on
+    again must not rename it: the field is left empty."""
+    configs = _ports()
+    configs["can2"] = PortConfig(family="can", active=False, protocol="j1939")
+    DEVICE_REGISTRY.async_get_or_create(
+        config_entry_id="stbd", identifiers={(DOMAIN, f"{DEVICE}_can2")}, name=NAME
+    )
+
+    flow = _options_flow(configs)
+    _discover(flow, BOTH_PORTS)  # the engine is on: CAN 2 is back
+    form = asyncio.run(flow.async_step_configure_ports())
+    assert _suggested(form) == {"name_can1": None, "name_can2": None}
+
+    after = _reconfigure(_options_flow(configs))
+    assert (after["can2"].active, after["can2"].name) == (True, None)
+
+
+def test_only_devices_of_the_entry_and_its_ports_count_as_set_up():
+    registry = DEVICE_REGISTRY
+    registry.async_get_or_create(config_entry_id="stbd", identifiers={(DOMAIN, DEVICE)}, name=NAME)
+    registry.async_get_or_create(
+        config_entry_id="stbd", identifiers={(DOMAIN, f"{DEVICE}_can1")}, name=NAME
+    )
+    # Another Senquip's port, a device of another integration, and no port at all
+    registry.async_get_or_create(
+        config_entry_id="stbd", identifiers={(DOMAIN, "DEMOPORT1_can2")}, name="Port Senquip"
+    )
+    registry.async_get_or_create(
+        config_entry_id="stbd", identifiers={("other", f"{DEVICE}_can2")}, name="Other"
+    )
+    registry.async_get_or_create(
+        config_entry_id="stbd", identifiers={(DOMAIN, f"{DEVICE}_can9")}, name="No port"
+    )
+    entry = SimpleNamespace(entry_id="stbd", data={CONF_DEVICE_ID: DEVICE})
+
+    assert device.ports_with_a_device(None, entry) == {"can1"}
+
+
+def test_a_port_that_is_only_offered_gains_no_name():
+    """CAN 2 has recorded frames and is offered with its switch off. Saving
+    the form without switching it on leaves the entry as it was."""
+    configs = _ports(can1="Generator")
+    configs["can2"] = PortConfig(family="can", active=False, protocol="j1939")
+    flow = _options_flow(configs)
+    _discover(flow, CAN1_ONLY)
+    flow._history_ports = ["can2"]
+    form = asyncio.run(flow.async_step_configure_ports())
+    assert _suggested(form)["name_can2"] == "Starboard Senquip CAN 2"
+
+    asyncio.run(flow.async_step_configure_ports(_as_shown(form)))  # enable_can2 stays off
+    asyncio.run(flow.async_step_select_signals({"selected_signals": list(SELECTED)}))
+
+    assert flow.hass.saved[CONF_PORT_CONFIGS] == serialize_port_configs(configs)
+
+
+def test_a_port_that_is_switched_off_keeps_the_name_it_had():
+    """It has no entity left to carry a new name to its device."""
+    after = _reconfigure(
+        _options_flow(_ports(can1="Generator", can2="Main engine")),
+        CAN1_ONLY,
+        keep_can2=False,
+        name_can2="Old engine",
+    )
+    assert (after["can2"].active, after["can2"].name) == (False, "Main engine")
+
+
+# ── Names that are refused ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("second", ["Main engine", "main ENGINE", "  Main   engine "])
+def test_setup_refuses_one_name_for_two_ports(second):
+    flow = _setup_flow()
+    form = asyncio.run(flow.async_step_configure_ports())
+    typed = {**_as_shown(form), "name_can1": "Main engine", "name_can2": second, "protocol_can2": "nmea2000"}
+
+    again = asyncio.run(flow.async_step_configure_ports(typed))
+
+    assert again["step_id"] == "configure_ports"
+    assert again["errors"] == {"name_can2": "duplicate_port_name"}
+    # Nothing is saved, and the form is shown again with what was typed
+    assert flow._port_configs["can1"].name is None
+    assert _suggested(again) == {"name_can1": "Main engine", "name_can2": second}
+    shown = {str(m): (m.description or {}).get("suggested_value") for m in again["data_schema"]}
+    assert shown["protocol_can2"] == "nmea2000"
+
+    # With a name of its own the form is taken
+    asyncio.run(flow.async_step_configure_ports({**typed, "name_can2": "Generator"}))
+    assert (flow._port_configs["can1"].name, flow._port_configs["can2"].name) == (
+        "Main engine",
+        "Generator",
+    )
+    assert flow._port_configs["can2"].protocol == "nmea2000"
+
+
+def test_two_ports_without_a_name_are_not_refused():
+    """Both then have the Senquip's name, as before ports had names."""
+    flow = _setup_flow()
+    form = asyncio.run(flow.async_step_configure_ports())
+    typed = {key: value for key, value in _as_shown(form).items() if not key.startswith("name_")}
+
+    result = asyncio.run(flow.async_step_configure_ports(typed))
+
+    assert result["step_id"] == "select_signals"
+    assert (flow._port_configs["can1"].name, flow._port_configs["can2"].name) == (None, None)
+
+
+def test_a_name_that_is_too_long_is_refused():
+    flow = _setup_flow()
+    form = asyncio.run(flow.async_step_configure_ports())
+    longest = "E" * PORT_NAME_MAX_LENGTH
+
+    again = asyncio.run(flow.async_step_configure_ports({**_as_shown(form), "name_can1": longest + "E"}))
+    assert again["errors"] == {"name_can1": "port_name_too_long"}
+
+    asyncio.run(flow.async_step_configure_ports({**_as_shown(form), "name_can1": longest}))
+    assert flow._port_configs["can1"].name == longest
+
+
+def test_a_form_shown_again_keeps_an_emptied_name_field_empty():
+    flow = _setup_flow()
+    form = asyncio.run(flow.async_step_configure_ports())
+    typed = _as_shown(form)
+    del typed["name_can1"]  # emptied: the frontend leaves it out
+    typed["name_can2"] = "E" * (PORT_NAME_MAX_LENGTH + 1)
+
+    again = asyncio.run(flow.async_step_configure_ports(typed))
+
+    assert again["errors"] == {"name_can2": "port_name_too_long"}
+    assert _suggested(again)["name_can1"] == ""
+
+
+def test_configure_refuses_one_name_for_two_ports():
+    flow = _options_flow(_ports(can1="Generator", can2="Main engine"))
+    _discover(flow, BOTH_PORTS)
+    form = asyncio.run(flow.async_step_configure_ports())
+
+    again = asyncio.run(
+        flow.async_step_configure_ports({**_as_shown(form), "name_can2": "generator"})
+    )
+
+    assert again["step_id"] == "configure_ports"
+    assert again["errors"] == {"name_can2": "duplicate_port_name"}
+    assert flow._port_configs["can2"].name == "Main engine"
+    assert flow.hass.saved is None
+    # The notes of the form are still there
+    assert set(again["description_placeholders"]) == {"silent_ports", "history_note"}
+
+
+@pytest.mark.parametrize("flow", ["config", "options"])
+@pytest.mark.parametrize("error", ["duplicate_port_name", "port_name_too_long"])
+def test_every_refusal_has_a_text(flow, error):
+    texts = json.loads(TRANSLATIONS.read_text(encoding="utf-8"))
+    assert texts[flow]["error"][error]
+    if error == "port_name_too_long":
+        assert str(PORT_NAME_MAX_LENGTH) in texts[flow]["error"][error]
 
 
 # ── The diagnostics download ────────────────────────────────────────────

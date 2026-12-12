@@ -176,6 +176,14 @@ class DeviceRegistry:
 DEVICE_REGISTRY = DeviceRegistry()
 
 
+def device_registry_entries_for_config_entry(registry, config_entry_id):
+    return [
+        device
+        for device in registry.devices.values()
+        if getattr(device, "config_entry_id", None) == config_entry_id
+    ]
+
+
 def device_registry_async_get(hass):
     return DEVICE_REGISTRY
 
@@ -348,7 +356,25 @@ class ConfigEntry:
         self.minor_version = minor_version
 
 
-class ConfigFlow:
+class _FlowHandler:
+    """What both stub flows have of Home Assistant's flow handler."""
+
+    def add_suggested_values_to_schema(self, data_schema, suggested_values):
+        """As Home Assistant: a copy of the schema in which every field with
+        a suggested value is filled in with it. The stub schema is a dict."""
+        filled = {}
+        for marker, field in data_schema.items():
+            if marker in suggested_values:
+                marker = type(marker)(
+                    str(marker),
+                    default=marker.default,
+                    description={"suggested_value": suggested_values[marker]},
+                )
+            filled[marker] = field
+        return filled
+
+
+class ConfigFlow(_FlowHandler):
     domain: str = ""
     VERSION: int = 1
     MINOR_VERSION: int = 1
@@ -379,7 +405,7 @@ class ConfigFlow:
         pass
 
 
-class OptionsFlow:
+class OptionsFlow(_FlowHandler):
     """Stub options flow.
 
     As in Home Assistant, it is built without its entry: it gets the entry

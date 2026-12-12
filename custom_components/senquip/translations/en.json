@@ -69,7 +69,9 @@
             "mqtt_unavailable": "The MQTT integration is not set up, or did not load. Check it under Settings > Devices & services, then try again.",
             "invalid_payload": "The message on this topic is not Senquip data. Check that the topic carries the Senquip's JSON data.",
             "unknown": "Unexpected error. The Home Assistant log has the details.",
-            "no_device_id": "The message on this topic has no device ID, so this Senquip cannot be told apart from another."
+            "no_device_id": "The message on this topic has no device ID, so this Senquip cannot be told apart from another.",
+            "duplicate_port_name": "Another CAN port has this name. Give each port a name of its own.",
+            "port_name_too_long": "This name is too long. Use 64 characters or fewer."
         },
         "abort": {
             "already_configured": "This device is already configured."
@@ -141,7 +143,9 @@
             "mqtt_unavailable": "The MQTT integration is not set up, or did not load. Check it under Settings > Devices & services, then try again.",
             "invalid_payload": "The message on this topic is not Senquip data. Check that the topic carries the Senquip's JSON data.",
             "wrong_device": "The messages on this topic are from another Senquip. Give each Senquip a topic of its own. If this Senquip was replaced, remove the device and add the new one.",
-            "unknown": "Unexpected error. The Home Assistant log has the details."
+            "unknown": "Unexpected error. The Home Assistant log has the details.",
+            "duplicate_port_name": "Another CAN port has this name. Give each port a name of its own.",
+            "port_name_too_long": "This name is too long. Use 64 characters or fewer."
         }
     }
 }

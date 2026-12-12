@@ -164,3 +164,61 @@ async def test_a_device_renamed_in_home_assistant_keeps_that_name(hass: HomeAssi
     mqtt.publish(TOPIC, ENGINE_ON)
     await hass.async_block_till_done()
     assert state_of(hass, ENGINE_SPEED).name.startswith("Starboard main ")
+
+
+async def test_a_port_that_is_switched_off_and_on_again_is_not_renamed(hass: HomeAssistant, mqtt, caplog) -> None:
+    """Its device stays in the registry while it is off, called as the Senquip is."""
+    entry = add_entry(hass)
+    await set_up(hass, entry)
+    options = hass.config_entries.options
+
+    # The engine on CAN 2 is off, and the user stops using the port
+    can2_off = {key: value for key, value in ENGINE_ON.items() if key != "can2"}
+    result = await _configure(hass, mqtt, entry, can2_off)
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "configure_ports")
+    result = await _follow(options, result, {**_as_shown(result), "keep_can2": False})
+    kept = [key for key in SELECTED if ".can2." not in key]
+    result = await _follow(options, result, {"selected_signals": kept})
+    await hass.async_block_till_done()
+    assert entry.data[CONF_PORT_CONFIGS]["can2"]["active"] is False
+    assert _device_names(hass)[f"{DEVICE}_can2"] == NAME
+
+    # Later the engine runs again, and Configure finds the port
+    result = await _configure(hass, mqtt, entry, ENGINE_ON)
+    assert _suggested(result) == {}
+    result = await _follow(options, result, _as_shown(result))
+    result = await _follow(options, result, {"selected_signals": list(SELECTED)})
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.data[CONF_PORT_CONFIGS]["can2"]["active"] is True
+    assert "name" not in entry.data[CONF_PORT_CONFIGS]["can2"]
+    assert _device_names(hass) == {DEVICE: NAME, f"{DEVICE}_can1": NAME, f"{DEVICE}_can2": NAME}
+    assert errors(caplog) == []
+
+
+async def test_one_name_for_two_ports_is_refused_and_the_form_keeps_what_was_typed(
+    hass: HomeAssistant, mqtt
+) -> None:
+    result = await _start_discovery(hass, mqtt, ENGINE_ON)
+    flow = hass.config_entries.flow
+    typed = {**_as_shown(result), "name_can1": "Main engine", "name_can2": "main engine", "protocol_can2": "nmea2000"}
+
+    result = await _follow(flow, result, typed)
+
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "configure_ports")
+    assert result["errors"] == {"name_can2": "duplicate_port_name"}
+    assert _suggested(result) == {"name_can1": "Main engine", "name_can2": "main engine"}
+    shown = {str(key): (key.description or {}).get("suggested_value") for key in result["data_schema"].schema}
+    assert shown["protocol_can2"] == "nmea2000"
+
+    result = await _follow(flow, result, {**typed, "name_can2": "Generator"})
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "select_signals")
+    result = await _follow(flow, result, {"selected_signals": ["internal.main.vin"]})
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert _device_names(hass) == {
+        DEVICE: NAME,
+        f"{DEVICE}_can1": "Main engine",
+        f"{DEVICE}_can2": "Generator",
+    }

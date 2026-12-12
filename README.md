@@ -118,7 +118,7 @@ Needs Home Assistant 2026.11 or newer.
    - MQTT topic (example: `senquip/DEMOSTBD1/data`)
 4. Wait for discovery message.
 5. In `Configure Ports`:
-   - Name each active CAN port after what is connected to it, for example `Main engine` or `Generator`. The port's device is called this, and its entities are named after it. Setup suggests the device name followed by `CAN 1` or `CAN 2`. A port whose name is left empty gets the Senquip's device name.
+   - Name each active CAN port after what is connected to it, for example `Main engine` or `Generator`. The port's device is called this, and its entities are named after it. Setup suggests the device name followed by `CAN 1` or `CAN 2`. A port whose name is left empty gets the Senquip's device name. Two ports cannot have the same name.
    - Select protocol per active CAN port.
    - Optionally select matching profile overlays for the selected protocol.
 6. In `Select Signals`, choose which signals/entities to create.
@@ -135,7 +135,7 @@ A CAN port only appears in the payload while something on that bus is transmitti
 
 Use `Configure` on the integration entry to rediscover the device, name or rename a CAN port, change CAN protocols or profiles, and add or remove signals. Discovery samples one payload, so a port or signal can be missing from it, for example when an engine ECU is powered off or a fault frame is not being sent at that moment. What is already set up is therefore kept unless you change it:
 
-- A new name for a CAN port renames its device. Entity IDs do not change, so history and dashboards are kept; the names shown for the entities follow the device. A device that you renamed in Home Assistant keeps that name. A Senquip that was set up before version 0.14.0 has no port names: its port devices keep the Senquip's name until you type one
+- A new name for a CAN port renames its device. Entity IDs do not change, so history and dashboards are kept; the names shown for the entities follow the device. A device that you renamed in Home Assistant keeps that name. A port without a name has the Senquip's name, and `Configure` leaves its field empty: saving the form renames nothing you did not type
 - A CAN port that is already set up stays enabled with its name, protocol, profiles and signals even when it sends no data during discovery. `Configure Ports` names the silent ports and shows a `Keep CAN n enabled` switch for each
 - To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and its signals are switched off; their entities become unavailable and can be deleted from the entity settings. The protocol and profiles are remembered, and the port is picked up again if it reports in a later `Configure`
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want

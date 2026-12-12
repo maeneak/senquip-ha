@@ -130,6 +130,10 @@ class PortConfig:
     name: str | None = None
 
 
+# The longest name a flow takes for a port
+PORT_NAME_MAX_LENGTH = 64
+
+
 def clean_port_name(raw: Any) -> str | None:
     """A port's name as it is saved: without spare spaces, or None for no name."""
     if not isinstance(raw, str):
