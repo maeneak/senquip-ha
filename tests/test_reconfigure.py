@@ -13,7 +13,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from custom_components.senquip import device
 from custom_components.senquip.config_flow import (
+    FORGET_HISTORY_FIELD,
     SenquipConfigFlow,
     _clean_name,
     _name_and_topic_errors,
@@ -26,7 +28,10 @@ from custom_components.senquip.const import (
     deserialize_port_configs,
     serialize_port_configs,
 )
-from tests.ha_stubs import start_reconfigure_flow
+from tests.ha_stubs import DEVICE_REGISTRY, start_reconfigure_flow
+from tests.signal_form import signal_input, ticked
+from tests.test_can_catalogue import THREE_DAYS_AGO, _catalogue, _with_history
+from tests.test_options_flow_absent_ports import EEC1, PAYLOAD_CAN2_ON, SELECTED, _flow, _run_to_signals
 
 NAME = "Starboard Senquip"
 TOPIC = "senquip/quad/stbd/json"
@@ -91,6 +96,10 @@ def test_a_topic_that_can_be_subscribed_to_is_taken(topic):
         "senquip/\x00/json",
         "senquip/\x07",
         "s" * 65536,
+        # Code points that are no characters, and half of a pair
+        "senquip/\ufdd0/json",
+        "senquip/\uffff",
+        "senquip/\ud800",
     ],
 )
 def test_a_topic_that_cannot_be_subscribed_to_is_refused(topic):
@@ -307,3 +316,97 @@ def test_a_port_that_is_switched_off_follows_too():
         family="can", active=False, protocol="j1939", name="Engine room CAN 1"
     )
     assert renamed["internal"] == ports["internal"]
+
+
+# ── A port that is switched off ─────────────────────────────────────────
+
+
+def _registered(identifier: str, name: str, entry_id: str = "stbd", name_by_user: str | None = None):
+    registered = DEVICE_REGISTRY.async_get_or_create(
+        config_entry_id=entry_id, identifiers={("senquip", identifier)}, name=name
+    )
+    registered.name_by_user = name_by_user
+    return registered
+
+
+def test_the_device_of_a_port_is_called_what_the_entry_says():
+    """A port that is switched off has no entity to rename its device."""
+    entry = _entry(_ports(None, "Main engine"))
+    entry.data["device_name"] = "Engine room"
+    senquip = _registered("DEMOSTBD1", "Engine room")
+    can1 = _registered("DEMOSTBD1_can1", NAME, name_by_user="Aft")
+    can2 = _registered("DEMOSTBD1_can2", "Old name")
+    other = _registered("DEMOPORT1_can1", NAME, entry_id="port")
+    unknown = _registered("DEMOSTBD1_can9", NAME)
+
+    device.async_refresh_port_device_names(None, entry)
+
+    # Without a name of its own a port is called as the Senquip is
+    assert (can1.name, can1.name_by_user) == ("Engine room", "Aft")
+    assert can2.name == "Main engine"
+    assert senquip.name == "Engine room"
+    # Not a port of this entry, and not a port at all
+    assert other.name == NAME and unknown.name == NAME
+
+
+def test_a_registry_that_refuses_costs_no_setup(monkeypatch, caplog):
+    entry = _entry()
+    entry.data["device_name"] = "Engine room"
+    _registered("DEMOSTBD1_can1", NAME)
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(DEVICE_REGISTRY, "async_update_device", refuse)
+
+    device.async_refresh_port_device_names(None, entry)
+
+    assert "Could not bring the names of the port devices" in caplog.text
+
+
+# ── A Configure form that was open meanwhile ────────────────────────────
+
+
+def test_configure_does_not_save_over_ports_that_were_changed_meanwhile():
+    flow = _flow()
+    history = _with_history(flow, _catalogue({"can2": [EEC1]}, THREE_DAYS_AGO))
+    form = _run_to_signals(flow, PAYLOAD_CAN2_ON, **{FORGET_HISTORY_FIELD: True})
+    # Reconfigure renames a port while the form is open
+    entry = flow.config_entry
+    ports = deserialize_port_configs(entry.data["port_configs"])
+    ports["can1"] = PortConfig(family="can", active=True, protocol="j1939", name="Engine room CAN 1")
+    entry.data = {**entry.data, "port_configs": serialize_port_configs(ports)}
+
+    result = asyncio.run(flow.async_step_select_signals(signal_input(form, ticked(form))))
+
+    assert result == {"type": "abort", "reason": "entry_changed"}
+    assert flow.hass.saved is None and flow.hass.reloaded is None
+    # Nothing of what the form asked for is done, the forgetting included
+    history.async_clear_can_catalogue.assert_not_awaited()
+
+
+def test_configure_does_not_save_over_signals_that_were_changed_meanwhile():
+    flow = _flow()
+    form = _run_to_signals(flow, PAYLOAD_CAN2_ON)
+    entry = flow.config_entry
+    entry.data = {**entry.data, "selected_signals": [*SELECTED, "internal.main.ambient"]}
+
+    result = asyncio.run(flow.async_step_select_signals(signal_input(form, ticked(form))))
+
+    assert result == {"type": "abort", "reason": "entry_changed"}
+    assert flow.hass.saved is None
+
+
+def test_configure_saves_when_only_the_name_or_the_topic_changed_meanwhile():
+    flow = _flow()
+    form = _run_to_signals(flow, PAYLOAD_CAN2_ON)
+    entry = flow.config_entry
+    entry.data = {**entry.data, "device_name": "Engine room", "mqtt_topic": "senquip/new/json"}
+
+    result = asyncio.run(flow.async_step_select_signals(signal_input(form, ticked(form))))
+
+    assert result.get("reason") != "entry_changed"
+    # What Reconfigure saved is kept
+    assert flow.hass.saved["device_name"] == "Engine room"
+    assert flow.hass.saved["mqtt_topic"] == "senquip/new/json"
+    assert flow.hass.reloaded == "stbd"

@@ -386,7 +386,8 @@ class TestPortKnownOnlyFromHistory:
         configs = deserialize_port_configs(flow.config_entry.data["port_configs"])
         configs["can2"] = PortConfig(family="can", active=False, protocol="j1939", profiles=(MAN,))
         flow.config_entry.data["port_configs"] = serialize_port_configs(configs)
-        flow._port_configs = configs
+        # The flow starts with the entry as it is now
+        flow._read_entry()
         _with_history(flow, _catalogue({"can2": [EEC1, ET1]}, THREE_DAYS_AGO))
         return flow
 

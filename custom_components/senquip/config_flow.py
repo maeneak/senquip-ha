@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -76,6 +77,14 @@ STEP_USER_SCHEMA = vol.Schema(
         vol.Required("mqtt_topic"): str,
     }
 )
+
+
+def _options_flow_writes(data: Mapping[str, Any]) -> tuple[Any, Any]:
+    """The parts of an entry's data that the options flow saves."""
+    return (
+        json.loads(json.dumps(data.get(CONF_PORT_CONFIGS))),
+        list(data.get(CONF_SELECTED_SIGNALS) or []),
+    )
 
 
 def _clean_name(raw: Any) -> str:
@@ -1175,6 +1184,8 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         self._device_id = str(data.get(CONF_DEVICE_ID, "unknown"))
         self._device_name = str(data.get(CONF_DEVICE_NAME, ""))
         self._port_configs = deserialize_port_configs(data.get(CONF_PORT_CONFIGS))
+        # What this flow will write, as it was when the flow started
+        self._entry_as_read = _options_flow_writes(data)
         self._ports_set_up = {
             port_id for port_id, config in self._port_configs.items() if config.active
         } | ports_with_a_device(self.hass, self.config_entry)
@@ -1408,6 +1419,11 @@ class SenquipOptionsFlow(_DiscoverySteps, config_entries.OptionsFlow):
         previous_selected = normalize_selected_signals(self.config_entry.data)
 
         if user_input is not None:
+            if _options_flow_writes(self.config_entry.data) != self._entry_as_read:
+                # Reconfigure, or another Configure, saved while this form was
+                # open. Its ports and signals are from before that: saving
+                # them would undo the change
+                return self.async_abort(reason="entry_changed")
             if self._forget_history:
                 coordinator = self._coordinator()
                 if coordinator is not None:

@@ -63,6 +63,34 @@ def async_register_base_device(hass: HomeAssistant, entry: ConfigEntry) -> str |
     return device.id
 
 
+def async_refresh_port_device_names(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Call the device of each port what the entry says it is called.
+
+    A device takes its name from the entities on it, and a port that is
+    switched off has none: without this its device kept the name it had
+    when the Senquip, or the port, was renamed. A name that the user gave a
+    device in Home Assistant is another field and is left alone.
+    """
+    try:
+        device_id: str = entry.data[CONF_DEVICE_ID]
+        device_name: str = entry.data[CONF_DEVICE_NAME]
+        names = port_names(entry)
+        prefix = f"{device_id}_"
+        registry = dr.async_get(hass)
+        for registered in dr.async_entries_for_config_entry(registry, entry.entry_id):
+            for domain, identifier in registered.identifiers:
+                if domain != DOMAIN or not str(identifier).startswith(prefix):
+                    continue
+                port_id = str(identifier)[len(prefix) :]
+                if port_id not in PORT_DISPLAY_NAMES:
+                    continue
+                name = names.get(port_id, device_name)
+                if registered.name != name:
+                    registry.async_update_device(registered.id, name=name)
+    except Exception:  # noqa: BLE001 - a stale name must not cost the sensors
+        _LOGGER.exception("Could not bring the names of the port devices of %s up to date", entry.title)
+
+
 def port_names(entry: ConfigEntry) -> dict[str, str]:
     """The name given to each port of an entry, for the ports that have one."""
     configs = deserialize_port_configs(entry.data.get(CONF_PORT_CONFIGS))

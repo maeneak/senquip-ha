@@ -153,6 +153,7 @@ Use `Configure` on the integration entry to rediscover the device, name or renam
 - To retire a silent port (for example a bus that has been disconnected), turn its `Keep` switch off. The port and its signals are switched off; their entities become unavailable and can be deleted from the entity settings. The protocol and profiles are remembered, and the port is picked up again if it reports in a later `Configure`
 - `Select Signals` opens with the signals you have ticked, and nothing else on a port that was already set up. A CAN port that is switched on in that `Configure`, or given another protocol, opens like at setup, with its recommended signals ticked
 - Signals you selected before that are not in the sample stay ticked in `Select Signals` and are marked `(not reporting now)`; untick any you no longer want
+- A `Configure` form saves nothing, and says so, when the ports or signals of the Senquip were changed somewhere else while it was open: by `Reconfigure` renaming a port, or by a second `Configure`. Open `Configure` again
 - A CAN signal is dropped when a protocol or profile change means the port can no longer produce it: a different protocol, removing the profile that defines an SPN, or a profile that takes over the PGN carrying it. Adding a profile that decodes a PGN you had selected as raw also drops the raw signal; on a silent port its new signals can be selected from recorded frames, or in a later `Configure` with the ECU on
 
 ### Recorded CAN frames

@@ -12,6 +12,7 @@ import asyncio
 import re
 from typing import Any
 
+import pytest
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -19,15 +20,29 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.translation import async_get_translations
 
+from custom_components.senquip.config_flow import _name_and_topic_errors
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
     CONF_MQTT_TOPIC,
     CONF_PORT_CONFIGS,
+    CONF_SELECTED_SIGNALS,
     DOMAIN,
 )
-from support import DEVICE, ENGINE_ON, NAME, TOPIC, add_entry, entry_data, errors, set_up, state_of
-from test_config_flow import _follow
+from support import (
+    DEVICE,
+    ENGINE_ON,
+    NAME,
+    TOPIC,
+    add_entry,
+    entry_data,
+    errors,
+    set_up,
+    signal_input,
+    state_of,
+    ticked,
+)
+from test_config_flow import _configure, _follow
 
 NEW_TOPIC = "senquip/quad/engine-room/json"
 ENGINE_SPEED = "can.can2.j1939.spn190"
@@ -118,6 +133,8 @@ async def test_another_topic_moves_the_subscription(hass: HomeAssistant, mqtt, c
     result = await _reconfigure(hass, entry, NAME, f" {NEW_TOPIC} ")
 
     assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "reconfigure_successful")
+    # The frontend reads the text of this from Home Assistant's own translations
+    assert result["translation_domain"] == "homeassistant"
     assert entry.data == {**data_before, CONF_MQTT_TOPIC: NEW_TOPIC}
     assert entry.title == NAME and entry.unique_id == DEVICE
     assert entry.state is ConfigEntryState.LOADED
@@ -289,3 +306,75 @@ async def test_the_step_and_its_errors_have_texts(hass: HomeAssistant, mqtt) -> 
         assert texts[f"component.{DOMAIN}.config.error.{error}"]
     # What the flow ends with is Home Assistant's own text
     assert texts["component.homeassistant.config.abort.reconfigure_successful"]
+
+
+@pytest.mark.parametrize(
+    ("topic", "taken"),
+    [
+        ("senquip/quad/stbd/json", True),
+        ("senquip/+/json", True),
+        ("senquip/#", True),
+        ("#", True),
+        ("a b/c", True),
+        ("", False),
+        ("senquip/a+/json", False),
+        ("senquip/+a/json", False),
+        ("senquip/#/json", False),
+        ("senquip#", False),
+        ("senquip/\x00/json", False),
+        ("senquip/\x07", False),
+        ("s" * 65536, False),
+        ("senquip/\ufdd0/json", False),
+        ("senquip/\uffff", False),
+        ("senquip/\ud800", False),
+    ],
+)
+async def test_home_assistant_judges_a_topic_as_the_unit_tests_assume(hass: HomeAssistant, topic, taken) -> None:
+    """The unit tests check topics with a copy of Home Assistant's rules."""
+    assert _name_and_topic_errors(NAME, topic) == ({} if taken else {"mqtt_topic": "invalid_topic"})
+
+
+async def test_the_device_of_a_port_that_is_switched_off_follows_the_new_name(hass: HomeAssistant, mqtt) -> None:
+    entry = add_entry(hass)
+    await set_up(hass, entry)
+    assert _device_names(hass, entry)[f"{DEVICE}_can1"] == NAME
+    # CAN 1 is switched off: its device stays, with no entity to give it a name
+    ports = {key: dict(value) for key, value in entry.data[CONF_PORT_CONFIGS].items()}
+    ports["can1"]["active"] = False
+    selected = [key for key in entry.data[CONF_SELECTED_SIGNALS] if not key.startswith("can.can1.")]
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_PORT_CONFIGS: ports, CONF_SELECTED_SIGNALS: selected}
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _device_names(hass, entry)[f"{DEVICE}_can1"] == NAME
+
+    await _reconfigure(hass, entry, "Engine room", TOPIC)
+
+    assert _device_names(hass, entry) == {
+        DEVICE: "Engine room",
+        f"{DEVICE}_can1": "Engine room",
+        f"{DEVICE}_can2": "Engine room",
+    }
+
+
+async def test_a_configure_form_that_was_open_does_not_undo_the_new_names(hass: HomeAssistant, mqtt) -> None:
+    entry = add_entry(hass, _named_ports())
+    await set_up(hass, entry)
+    options = hass.config_entries.options
+    result = await _configure(hass, mqtt, entry, ENGINE_ON)
+    result = await _follow(options, result, result["data_schema"]({}))
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "select_signals")
+
+    # Meanwhile the Senquip is renamed, and the port called after it follows
+    await _reconfigure(hass, entry, "Engine room", TOPIC)
+    assert entry.data[CONF_PORT_CONFIGS]["can1"]["name"] == "Engine room CAN 1"
+    saved = dict(entry.data)
+
+    result = await _follow(options, result, signal_input(result, ticked(result)))
+    await hass.async_block_till_done()
+
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "entry_changed")
+    assert entry.data == saved
+    texts = await async_get_translations(hass, "en", "options", [DOMAIN])
+    assert texts[f"component.{DOMAIN}.options.abort.entry_changed"]

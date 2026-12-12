@@ -29,7 +29,7 @@ from .const import (
     held_totals_store_key,
 )
 from .coordinator import SenquipConfigEntry, SenquipDataCoordinator
-from .device import async_register_base_device
+from .device import async_refresh_port_device_names, async_register_base_device
 from .fault_history import (
     FAULT_HISTORY_STORE_VERSION,
     fault_history_store_key,
@@ -259,6 +259,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> b
         # Once, and before the platforms: a port sub-device can only link to a
         # device the registry already has
         coordinator.base_device_registry_id = async_register_base_device(hass, entry)
+        # A port that is switched off has no entity to rename its device
+        async_refresh_port_device_names(hass, entry)
         entry.runtime_data = coordinator
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:

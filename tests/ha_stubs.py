@@ -161,6 +161,12 @@ class DeviceRegistry:
     def async_get(self, device_id):
         return self.devices.get(device_id)
 
+    def async_update_device(self, device_id, **fields):
+        device = self.devices[device_id]
+        for name, value in fields.items():
+            setattr(device, name, value)
+        return device
+
     def async_get_or_create(self, *, config_entry_id, identifiers, **fields):
         for device in self.devices.values():
             if getattr(device, "identifiers", set()) & identifiers:
@@ -459,6 +465,9 @@ class OptionsFlow(_FlowHandler):
     def async_create_entry(self, **kwargs):
         return kwargs
 
+    def async_abort(self, *, reason, **kwargs):
+        return {"type": "abort", "reason": reason, **kwargs}
+
 
 def start_reconfigure_flow(flow_class, entry):
     """Create a config flow that reconfigures an entry, as Home Assistant does."""
@@ -563,15 +572,21 @@ def valid_subscribe_topic(topic):
     """Home Assistant's check of a topic to subscribe to, rule for rule."""
     if not isinstance(topic, str):
         raise Invalid("expected str")
-    if not topic:
+    try:
+        raw = topic.encode("utf-8")
+    except UnicodeError as err:
+        raise Invalid("MQTT topic name/filter must be valid UTF-8 string.") from err
+    if not raw:
         raise Invalid("MQTT topic name/filter must not be empty.")
-    if len(topic.encode("utf-8")) > 65535:
+    if len(raw) > 65535:
         raise Invalid("MQTT topic name/filter must not be longer than 65535 encoded bytes.")
     for char in topic:
         if char == "\0":
             raise Invalid("MQTT topic name/filter must not contain null character.")
         if char <= "\u001f" or "\u007f" <= char <= "\u009f":
             raise Invalid("MQTT topic name/filter must not contain control characters.")
+        if "\ufdd0" <= char <= "\ufdef" or (ord(char) & 0xFFFF) in (0xFFFE, 0xFFFF):
+            raise Invalid("MQTT topic name/filter must not contain non-characters.")
     for index, char in enumerate(topic):
         if char == "+" and (
             (index > 0 and topic[index - 1] != "/")

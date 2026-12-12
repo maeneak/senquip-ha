@@ -217,6 +217,9 @@
             "unknown": "Unexpected error. The Home Assistant log has the details.",
             "duplicate_port_name": "Another CAN port has this name. Give each port a name of its own.",
             "port_name_too_long": "This name is too long. Use 64 characters or fewer."
+        },
+        "abort": {
+            "entry_changed": "This Senquip's ports or signals were changed somewhere else while this form was open, so nothing was saved. Open Configure again."
         }
     },
     "entity": {
