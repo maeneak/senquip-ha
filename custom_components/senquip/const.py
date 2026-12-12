@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
@@ -211,11 +211,17 @@ class SensorMeta:
     state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
     unit: str | None = None
     entity_category: EntityCategory | None = None
-    icon: str | None = None
     options: list[str] | None = None
+    # A sensor that the integration names itself has a key: its name is
+    # then read from translations/ (entity.sensor.<key>.name, where
+    # {placeholders} are filled in) and its icon from icons.json. ``name``
+    # is still what the signal lists of the flows show, and what a sensor
+    # without a key is called (a J1939 signal, a payload value not known)
+    translation_key: str | None = None
+    translation_placeholders: dict[str, str] | None = None
 
 
-KNOWN_INTERNAL_SENSORS: dict[str, SensorMeta] = {
+_INTERNAL_SENSORS: dict[str, SensorMeta] = {
     "vsys": SensorMeta(
         name="System Voltage",
         device_class=SensorDeviceClass.VOLTAGE,
@@ -237,12 +243,12 @@ KNOWN_INTERNAL_SENSORS: dict[str, SensorMeta] = {
         device_class=SensorDeviceClass.ILLUMINANCE,
         unit=LIGHT_LUX,
     ),
-    "accel_x": SensorMeta(name="Acceleration X", unit="g", icon="mdi:axis-x-arrow"),
-    "accel_y": SensorMeta(name="Acceleration Y", unit="g", icon="mdi:axis-y-arrow"),
-    "accel_z": SensorMeta(name="Acceleration Z", unit="g", icon="mdi:axis-z-arrow"),
-    "roll": SensorMeta(name="Roll", unit=DEGREE, icon="mdi:rotate-3d-variant"),
-    "pitch": SensorMeta(name="Pitch", unit=DEGREE, icon="mdi:rotate-3d-variant"),
-    "angle": SensorMeta(name="Tilt Angle", unit=DEGREE, icon="mdi:angle-acute"),
+    "accel_x": SensorMeta(name="Acceleration X", unit="g"),
+    "accel_y": SensorMeta(name="Acceleration Y", unit="g"),
+    "accel_z": SensorMeta(name="Acceleration Z", unit="g"),
+    "roll": SensorMeta(name="Roll", unit=DEGREE),
+    "pitch": SensorMeta(name="Pitch", unit=DEGREE),
+    "angle": SensorMeta(name="Tilt Angle", unit=DEGREE),
     "movement_hrs": SensorMeta(
         name="Movement Hours",
         device_class=SensorDeviceClass.DURATION,
@@ -252,7 +258,6 @@ KNOWN_INTERNAL_SENSORS: dict[str, SensorMeta] = {
     "motion": SensorMeta(
         name="Motion Count",
         state_class=SensorStateClass.TOTAL_INCREASING,
-        icon="mdi:motion-sensor",
     ),
     "wifi_rssi": SensorMeta(
         name="WiFi Signal Strength",
@@ -264,13 +269,11 @@ KNOWN_INTERNAL_SENSORS: dict[str, SensorMeta] = {
         name="WiFi IP Address",
         state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
-        icon="mdi:ip-network",
     ),
     "state": SensorMeta(
         name="Device State",
         state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
-        icon="mdi:state-machine",
     ),
     "analog1": SensorMeta(
         name="Analog Input 1",
@@ -295,18 +298,22 @@ KNOWN_INTERNAL_SENSORS: dict[str, SensorMeta] = {
     "pulse1": SensorMeta(
         name="Pulse Count 1",
         state_class=SensorStateClass.TOTAL_INCREASING,
-        icon="mdi:pulse",
     ),
     "pulse2": SensorMeta(
         name="Pulse Count 2",
         state_class=SensorStateClass.TOTAL_INCREASING,
-        icon="mdi:pulse",
     ),
     "din": SensorMeta(
         name="Digital Input",
         state_class=None,
-        icon="mdi:electric-switch",
     ),
+}
+
+# By the key of the value in the payload. Each has the translation key
+# "internal_<key>"
+KNOWN_INTERNAL_SENSORS: dict[str, SensorMeta] = {
+    key: replace(meta, translation_key=f"internal_{key}")
+    for key, meta in _INTERNAL_SENSORS.items()
 }
 
 

@@ -99,12 +99,12 @@ def test_genset_battery_signal_at_runtime():
 
 def test_signal_names_and_classes():
     battery = J1939.resolve_signal_meta(GENSET_BATTERY, BASE)
-    assert battery.name == "Battery Potential (VEP1)"
+    assert battery.name == "Battery Potential"
     assert battery.device_class == SensorDeviceClass.VOLTAGE
-    assert J1939.resolve_signal_meta(GENSET_OLD, BASE).name == "Charging System Potential (VEP1)"
+    assert J1939.resolve_signal_meta(GENSET_OLD, BASE).name == "Charging System Potential"
     assert (
         J1939.resolve_signal_meta(GENSET_KEYSWITCH, BASE).name
-        == "Keyswitch Battery Potential (VEP1)"
+        == "Keyswitch Battery Potential"
     )
     assert (
         J1939.resolve_signal_meta("can.can1.j1939.spn114", BASE).device_class

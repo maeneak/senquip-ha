@@ -122,6 +122,7 @@ Needs Home Assistant 2026.11 or newer.
    - Select protocol per active CAN port.
    - Optionally select matching profile overlays for the selected protocol.
 6. In `Select Signals`, choose which signals/entities to create.
+   - A J1939 signal is listed, and its entity is called, by its name: `Engine Speed`. Only when two signals of a port have the same name, which a profile can cause, is the acronym of the message added to tell them apart: `Engine Speed (EEC1)`
    - Recognised signals are in the main list. A J1939 signal the engine reports as not available is labelled `(not available)`
    - Frames the J1939 decoder does not recognise are offered as raw data in a collapsed **Unrecognised CAN frames** section, not selected by default. Network frames (TP.CM, TP.DT, Request, ...) are named as such
    - Unrecognised frames that are all `FF` (every field not available) are hidden, unless already selected
@@ -145,7 +146,7 @@ Use `Configure` on the integration entry to rediscover the device, name or renam
 
 The integration keeps the latest frame of each CAN ID it receives on CAN 1 and CAN 2, whether or not the port is set up. `Configure` decodes these recorded frames together with the live sample, so CAN signals can be chosen outside engine running hours:
 
-- Signals that are not in the live sample but are in a recorded frame are listed with the value from that frame and when it was last seen, for example `CAN2: Engine Speed (EEC1) (1486.0 rpm, last seen 3 days ago)`. Where the live sample has the same signal, the live value is shown
+- Signals that are not in the live sample but are in a recorded frame are listed with the value from that frame and when it was last seen, for example `CAN2: Engine Speed (1486.0 rpm, last seen 3 days ago)`. Where the live sample has the same signal, the live value is shown
 - Frames are recorded raw, so changing a port's protocol or profiles in `Configure Ports` decodes them again with the new settings
 - A port that is not set up but has recorded frames is offered in `Configure Ports` with an `Enable CAN n` switch. It is off by default: recorded frames never switch a port on by themselves
 - Signals found in recorded frames are not ticked unless you had selected them, so saving `Configure` without changes keeps the same signals and ports

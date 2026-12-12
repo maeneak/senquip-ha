@@ -84,7 +84,7 @@ class TestEEC1Diagnostics:
 
     def test_starter_mode_is_enum_sensor(self):
         meta = _resolve_sensor_meta("can.can2.j1939.spn1675", _CoordinatorStub())
-        assert meta.name == "Engine Starter Mode (EEC1)"
+        assert meta.name == "Engine Starter Mode"
         assert meta.device_class == SensorDeviceClass.ENUM
         assert meta.state_class is None
         assert "Inhibited: Engine Not Ready" in meta.options
@@ -92,7 +92,7 @@ class TestEEC1Diagnostics:
     def test_controlling_device_not_a_measurement(self):
         """An address must not get long-term statistics."""
         meta = _resolve_sensor_meta("can.can2.j1939.spn1483", _CoordinatorStub())
-        assert meta.name == "Source Address of Controlling Device (EEC1)"
+        assert meta.name == "Source Address of Controlling Device"
         assert meta.state_class is None
 
     def test_discovered_from_eec1(self):

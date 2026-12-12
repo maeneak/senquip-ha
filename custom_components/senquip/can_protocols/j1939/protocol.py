@@ -21,45 +21,49 @@ from .overlay import merge_j1939_databases
 from .undecoded import NETWORK_PGNS, undecoded_report
 
 
-_DM1_META: dict[str, SensorMeta] = {
+_DM1_META_BY_FIELD: dict[str, SensorMeta] = {
     "active_fault": SensorMeta(
-        name="DM1 Active Fault", state_class=None, icon="mdi:engine",
+        name="DM1 Active Fault", state_class=None,
     ),
     "protect_lamp": SensorMeta(
-        name="DM1 Protect Lamp", state_class=None, icon="mdi:alert-circle",
+        name="DM1 Protect Lamp", state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "amber_warning": SensorMeta(
-        name="DM1 Amber Warning", state_class=None, icon="mdi:alert",
+        name="DM1 Amber Warning", state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "red_stop": SensorMeta(
-        name="DM1 Red Stop", state_class=None, icon="mdi:alert-octagon",
+        name="DM1 Red Stop", state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "mil": SensorMeta(
-        name="DM1 MIL Lamp", state_class=None, icon="mdi:engine-outline",
+        name="DM1 MIL Lamp", state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "active_spn": SensorMeta(
-        name="DM1 Active SPN", state_class=None, icon="mdi:identifier",
+        name="DM1 Active SPN", state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "active_fmi": SensorMeta(
-        name="DM1 Active FMI", state_class=None, icon="mdi:identifier",
+        name="DM1 Active FMI", state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "occurrence_count": SensorMeta(
         name="DM1 Occurrence Count",
         state_class=SensorStateClass.MEASUREMENT,
-        icon="mdi:counter",
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "active_fault_count": SensorMeta(
         name="DM1 Active Fault Count",
         state_class=SensorStateClass.MEASUREMENT,
-        icon="mdi:alert-circle-check-outline",
     ),
+}
+
+# Each has the translation key "dm1_<field>"
+_DM1_META: dict[str, SensorMeta] = {
+    field: replace(meta, translation_key=f"dm1_{field}")
+    for field, meta in _DM1_META_BY_FIELD.items()
 }
 
 _DM1_LAMP_FIELDS: dict[str, str] = {
@@ -83,16 +87,21 @@ _DM1_RUNTIME_FIELDS: frozenset[str] = frozenset(
 
 # DM53 (active service-only DTCs): faults that light no lamp and so never
 # appear in DM1. Same frame layout as DM1; exposed as two signals per port
-_DM53_META: dict[str, SensorMeta] = {
+_DM53_META_BY_FIELD: dict[str, SensorMeta] = {
     "active_fault": SensorMeta(
-        name="Service-Only Fault", state_class=None, icon="mdi:wrench-clock",
+        name="Service-Only Fault", state_class=None,
     ),
     "active_fault_count": SensorMeta(
         name="Service-Only Fault Count",
         state_class=SensorStateClass.MEASUREMENT,
-        icon="mdi:counter",
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
+}
+
+# Each has the translation key "dm53_<field>"
+_DM53_META: dict[str, SensorMeta] = {
+    field: replace(meta, translation_key=f"dm53_{field}")
+    for field, meta in _DM53_META_BY_FIELD.items()
 }
 
 # J1939-21 network management / transport frames: not data, named so they are
@@ -277,8 +286,6 @@ class J1939CANProtocol:
                 continue
 
             decoded = decoder.decode_frame(can_id, hex_data)
-            pgn_info = decoder.get_pgn_info(can_id)
-            acronym = pgn_info.acronym if pgn_info else ""
 
             if decoded:
                 for spn_num, spn_value in decoded.items():
@@ -292,13 +299,9 @@ class J1939CANProtocol:
                         continue
                     spn_index[spn_num] = len(discovered)
                     spn_def = decoder.get_spn_def(spn_num)
-                    name = f"SPN {spn_num}"
-                    unit = None
-                    if spn_def is not None:
-                        name = spn_def.name
-                        unit = spn_def.unit
-                        if acronym:
-                            name = f"{spn_def.name} ({acronym})"
+                    # The name the entity will have (see resolve_signal_meta)
+                    name = decoder.spn_display_name(spn_num) or f"SPN {spn_num}"
+                    unit = spn_def.unit if spn_def is not None else None
                     discovered.append(
                         ProtocolDiscoveredSignal(
                             key=f"can.{port_id}.j1939.spn{spn_num}",
@@ -706,9 +709,9 @@ class J1939CANProtocol:
             spn_def = decoder.get_spn_def(spn_num)
             if spn_def is None:
                 return SensorMeta(name=f"SPN {spn_num}")
-            pgn_def = decoder.get_pgn_def(spn_def.pgn)
-            acronym = pgn_def.acronym if pgn_def else ""
-            name = spn_def.name if not acronym else f"{spn_def.name} ({acronym})"
+            # Without the acronym of its message, unless two signals of
+            # the port would have one name (J1939Decoder.spn_display_name)
+            name = decoder.spn_display_name(spn_num) or spn_def.name
             if spn_def.states is not None:
                 return SensorMeta(
                     name=name,
@@ -736,7 +739,12 @@ class J1939CANProtocol:
 
         if ".raw." in signal_key:
             pgn = signal_key.rsplit(".raw.", 1)[1]
-            return SensorMeta(name=f"PGN {pgn} (Raw)", state_class=None, icon="mdi:numeric")
+            return SensorMeta(
+                name=f"PGN {pgn} (Raw)",
+                state_class=None,
+                translation_key="j1939_raw_pgn",
+                translation_placeholders={"pgn": pgn},
+            )
 
         if ".dm53." in signal_key:
             field = signal_key.rsplit(".dm53.", 1)[1]

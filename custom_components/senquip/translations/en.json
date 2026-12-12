@@ -147,5 +147,120 @@
             "duplicate_port_name": "Another CAN port has this name. Give each port a name of its own.",
             "port_name_too_long": "This name is too long. Use 64 characters or fewer."
         }
+    },
+    "entity": {
+        "sensor": {
+            "dm1_active_fault": {
+                "name": "DM1 Active Fault"
+            },
+            "dm1_active_fault_count": {
+                "name": "DM1 Active Fault Count"
+            },
+            "dm1_active_fmi": {
+                "name": "DM1 Active FMI"
+            },
+            "dm1_active_spn": {
+                "name": "DM1 Active SPN"
+            },
+            "dm1_amber_warning": {
+                "name": "DM1 Amber Warning"
+            },
+            "dm1_fault_history": {
+                "name": "DM1 Fault History"
+            },
+            "dm1_mil": {
+                "name": "DM1 MIL Lamp"
+            },
+            "dm1_occurrence_count": {
+                "name": "DM1 Occurrence Count"
+            },
+            "dm1_protect_lamp": {
+                "name": "DM1 Protect Lamp"
+            },
+            "dm1_red_stop": {
+                "name": "DM1 Red Stop"
+            },
+            "dm53_active_fault": {
+                "name": "Service-Only Fault"
+            },
+            "dm53_active_fault_count": {
+                "name": "Service-Only Fault Count"
+            },
+            "internal_accel_x": {
+                "name": "Acceleration X"
+            },
+            "internal_accel_y": {
+                "name": "Acceleration Y"
+            },
+            "internal_accel_z": {
+                "name": "Acceleration Z"
+            },
+            "internal_ambient": {
+                "name": "Ambient Temperature"
+            },
+            "internal_analog1": {
+                "name": "Analog Input 1"
+            },
+            "internal_analog2": {
+                "name": "Analog Input 2"
+            },
+            "internal_angle": {
+                "name": "Tilt Angle"
+            },
+            "internal_current1": {
+                "name": "Current Input 1"
+            },
+            "internal_current2": {
+                "name": "Current Input 2"
+            },
+            "internal_din": {
+                "name": "Digital Input"
+            },
+            "internal_light": {
+                "name": "Light Level"
+            },
+            "internal_motion": {
+                "name": "Motion Count"
+            },
+            "internal_movement_hrs": {
+                "name": "Movement Hours"
+            },
+            "internal_pitch": {
+                "name": "Pitch"
+            },
+            "internal_pulse1": {
+                "name": "Pulse Count 1"
+            },
+            "internal_pulse2": {
+                "name": "Pulse Count 2"
+            },
+            "internal_roll": {
+                "name": "Roll"
+            },
+            "internal_state": {
+                "name": "Device State"
+            },
+            "internal_vin": {
+                "name": "Input Voltage"
+            },
+            "internal_vsys": {
+                "name": "System Voltage"
+            },
+            "internal_wifi_ip": {
+                "name": "WiFi IP Address"
+            },
+            "internal_wifi_rssi": {
+                "name": "WiFi Signal Strength"
+            },
+            "j1939_raw_pgn": {
+                "name": "PGN {pgn} (Raw)"
+            },
+            "last_event": {
+                "name": "Last Event"
+            },
+            "raw_pgn": {
+                "name": "Raw PGN {pgn}"
+            }
+        }
     }
 }

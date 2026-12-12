@@ -94,5 +94,6 @@ class TestResolveEvent:
         assert meta.name == "Last Event"
         assert meta.state_class is None
         assert meta.entity_category == EntityCategory.DIAGNOSTIC
-        assert meta.icon == "mdi:alert-circle-outline"
+        # Its name and its icon are looked up by this key
+        assert meta.translation_key == "last_event"
 

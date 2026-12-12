@@ -168,6 +168,9 @@ class J1939Decoder:
         self._dm1_config = dm1_config
         # SPNs listed by some PGN; built on first use by is_spn_decoded
         self._carried_spns: frozenset[int] | None = None
+        # The shown name of each SPN whose own name another SPN has too;
+        # built on first use by spn_display_name
+        self._told_apart_names: dict[int, str] | None = None
         # One decoder is built per port, so these track that port's DM1 / DM53 sources
         self.dm1_tracker = DM1SourceTracker()
         self.dm53_tracker = DM1SourceTracker()
@@ -437,6 +440,46 @@ class J1939Decoder:
                 spn for pgn_def in self._pgn_db.values() for spn in pgn_def.spns
             )
         return spn_num in self._carried_spns
+
+    def spn_display_name(self, spn_num: int) -> str | None:
+        """Return the name to show for an SPN, or None without a definition.
+
+        Its own name ("Engine Speed"). Only when another SPN that this
+        decoder reads has the same name is something added to tell the two
+        apart: the acronym of the message it comes in ("Engine Speed
+        (EEC1)"), or its number when the acronym is the same or missing.
+        The built-in table has no such pair; a profile can add one.
+        """
+        spn_def = self._spn_db.get(spn_num)
+        if spn_def is None:
+            return None
+        if self._told_apart_names is None:
+            self._told_apart_names = self._names_told_apart()
+        return self._told_apart_names.get(spn_num, spn_def.name)
+
+    def _names_told_apart(self) -> dict[int, str]:
+        """The shown names of the decoded SPNs that share their name."""
+        by_name: dict[str, list[int]] = {}
+        for number, definition in self._spn_db.items():
+            if self.is_spn_decoded(number):
+                by_name.setdefault(definition.name.casefold(), []).append(number)
+
+        shown: dict[int, str] = {}
+        for numbers in by_name.values():
+            if len(numbers) < 2:
+                continue
+            acronyms: dict[int, str] = {}
+            for number in numbers:
+                pgn_def = self._pgn_db.get(self._spn_db[number].pgn)
+                acronyms[number] = pgn_def.acronym if pgn_def else ""
+            for number in numbers:
+                acronym = acronyms[number]
+                name = self._spn_db[number].name
+                if acronym and list(acronyms.values()).count(acronym) == 1:
+                    shown[number] = f"{name} ({acronym})"
+                else:
+                    shown[number] = f"{name} (SPN {number})"
+        return shown
 
     def decode_frame(self, can_id: int, hex_data: str) -> dict[int, float | str | None]:
         """Decode all known SPNs from a single CAN frame.

@@ -48,6 +48,6 @@ def test_built_in_tables_now_agree_with_the_man_profile():
 
 def test_fuel_signals_keep_their_names():
     assert J1939.resolve_signal_meta("can.can1.j1939.spn250", BASE).name == (
-        "Engine Total Fuel Used (LFC)"
+        "Engine Total Fuel Used"
     )
-    assert J1939.resolve_signal_meta("can.can1.j1939.spn182", BASE).name == "Engine Trip Fuel (LFC)"
+    assert J1939.resolve_signal_meta("can.can1.j1939.spn182", BASE).name == "Engine Trip Fuel"

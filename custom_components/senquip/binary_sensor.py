@@ -79,7 +79,6 @@ class SenquipDeviceConnectivitySensor(SenquipEntity, BinarySensorEntity):
     ) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{device_id}_connectivity"
-        self._attr_name = "Connectivity"
         self._attr_device_info = base_device_info(device_id, device_name)
 
     @property
@@ -105,7 +104,6 @@ class SenquipCANPortConnectivitySensor(SenquipEntity, BinarySensorEntity):
         super().__init__(coordinator)
         self._port_id = port_id
         self._attr_unique_id = f"{device_id}_{port_id}_connectivity"
-        self._attr_name = "Connectivity"
         self._attr_device_info = port_device_info(
             device_id, port_name, port_id, via_device_id
         )
@@ -144,7 +142,6 @@ class SenquipCANRunningSensor(SenquipEntity, BinarySensorEntity):
         self._port_id = port_id
         # The ID predates the name: until 0.12.0 this was "Device Active"
         self._attr_unique_id = f"{device_id}_{port_id}_device_active"
-        self._attr_name = "Running"
         self._attr_device_info = port_device_info(
             device_id, port_name, port_id, via_device_id
         )
