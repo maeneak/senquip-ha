@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -431,6 +432,26 @@ def _port_headings(port_configs: dict[str, PortConfig]) -> dict[str, str]:
     return headings
 
 
+def _with_decimals(sample: Any, decimals: int) -> Any:
+    """Return a number written with so many decimals, and anything else as it is.
+
+    A half is rounded away from zero, as the frontend rounds a state, so the
+    list and the entity agree on a value such as 1486.5 rpm. A number that
+    arrives as text is a number to its sensor, and is one here. A switch
+    (true, false) is not.
+    """
+    if isinstance(sample, bool) or not isinstance(sample, (int, float, str)):
+        return sample
+    try:
+        number = Decimal(float(sample) if isinstance(sample, str) else sample)
+        if not number.is_finite():
+            return sample
+        return f"{number.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP):f}"
+    except (ArithmeticError, ValueError):
+        # Text that is not a number, or a number too large to write out
+        return sample
+
+
 def _signal_label(signal: DiscoveredSignal, seen: str | None = None) -> str:
     """Option label: name, then the sample and, for recorded frames, when seen.
 
@@ -440,12 +461,8 @@ def _signal_label(signal: DiscoveredSignal, seen: str | None = None) -> str:
     if sample == "":
         # A Senquip that has logged no event yet
         sample = None
-    if (
-        signal.precision is not None
-        and isinstance(sample, (int, float))
-        and not isinstance(sample, bool)
-    ):
-        sample = f"{sample:.{signal.precision}f}"
+    if signal.precision is not None:
+        sample = _with_decimals(sample, signal.precision)
     detail: str | None = None
     if sample is not None and signal.unit:
         detail = f"{sample} {signal.unit}"

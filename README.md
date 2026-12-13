@@ -92,9 +92,9 @@ The integration waits up to 60 seconds for a message on the topic and reads from
 ![Select Signals: the Senquip's own values](docs/images/setup-3-select-signals.png)
 
 - **Senquip** has the device's own values (input voltage, temperature, movement hours, ...) and its last event
-- Each CAN port has a section, headed by the port's name. A J1939 port has a list of **Measurements** (values with a unit), one of **States and switches** and one of **Faults**. A port whose protocol is not decoded has a list of **Frames**. Each list is in the order of the names
+- Each CAN port has a section, headed by the port's name. A J1939 port has a list of **Measurements** (values with a unit), one of **States and switches** and one of **Faults**. A port whose protocol is not decoded has a list of **Frames**. Each list is in the order of the names, except **Faults**, which keeps the order of the protocol: the active fault and its count, the lamps, then the detail of the fault
 - Recommended is every signal that has a value at that moment, except a few that are rarely watched: the engine's clock, the cruise control and the driver's switches, detail of how the engine is controlled and its total revolutions, and of the Senquip its internal supply voltage, accelerometer and tilt, light, motion count, state and IP address. These are listed like the others: tick them to have them
-- A signal is listed with the value it has at that moment, with the unit and the decimals of its entity: `Engine Speed (1849 rpm)`
+- A signal is listed with the value it has at that moment, with the unit and the decimals of its entity: `Engine Speed (1849 rpm)`. The unit is the entity's own: one that Home Assistant converts for you, such as a temperature with US customary units, is not converted in the list
 - A J1939 signal is listed, and its entity is called, by its name: `Engine Speed`. Only when two signals of a port have the same name, which a profile can cause, is the acronym of the message added to tell them apart: `Engine Speed (EEC1)`
 - A J1939 signal the engine reports as not available is labelled `(not available)` and is not ticked
 - Frames the J1939 decoder does not recognise are offered as raw data in a closed section below the port's, **unrecognised frames**, and are not ticked. Network frames (TP.CM, TP.DT, Request, ...) are named as such
@@ -365,7 +365,7 @@ Network frames (TP.CM, TP.DT, ETP.CM, ETP.DT, Request, Request2, Transfer, Addre
 
 ### Setup cannot read the Senquip
 
-Setup and `Configure` say why they could not read the Senquip. `Submit` tries again.
+When setup or `Configure` cannot read the Senquip, it says why. `Submit` then tries again, with another wait of up to 60 seconds.
 
 | It says | What to check |
 | --- | --- |
@@ -373,9 +373,12 @@ Setup and `Configure` say why they could not read the Senquip. `Submit` tries ag
 | The MQTT integration is not set up, or did not load | The MQTT integration under `Settings > Devices & services` |
 | The message on this topic is not Senquip data | That the topic is the one with the Senquip's JSON data, and nothing else publishes on it |
 | The message on this topic has no device ID | That the message is the Senquip's own data: the integration tells Senquips apart by the `deviceid` in it |
-| This device is already configured | The Senquip with this device ID has an entry already. Change it with `Configure` or `Reconfigure` |
-| The messages on this topic are from another Senquip (`Configure`) | Give each Senquip a topic of its own. If this Senquip was replaced by another, delete its entry and add the new one |
-| Home Assistant cannot subscribe to this topic | The topic must not be empty; a `+` stands for one whole level, and a `#` for the rest, at the end |
+| The messages on this topic are from another Senquip (`Configure` only) | Give each Senquip a topic of its own. If this Senquip was replaced by another, delete its entry and add the new one |
+
+Setup has two more messages:
+
+- **Home Assistant cannot subscribe to this topic** is shown on the form with the name and the topic. The topic must not be empty; a `+` stands for one whole level, and a `#` for the rest, at the end
+- **This device is already configured** ends the setup: the Senquip whose message arrived has an entry already. Change it with `Configure` or `Reconfigure`
 
 ### A CAN port or a signal is missing
 

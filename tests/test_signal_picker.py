@@ -261,10 +261,33 @@ def test_a_value_is_listed_as_its_entity_shows_it():
         (36.9375, 1, "36.9"),
         (87, 1, "87.0"),
         (0.0938, 2, "0.09"),
+        (-0.03, 1, "-0.0"),
         (1500.375, None, "1500.375"),
+        # A half is rounded away from zero, as the frontend rounds a state:
+        # the speed has a resolution of 0.125 rpm, so 1486.5 is a usual value
+        (1486.5, 0, "1487"),
+        (2.5, 0, "3"),
+        (-2.5, 0, "-3"),
+        (0.125, 2, "0.13"),
+        # A number in text is a number to its sensor, and here
+        ("28.2", 2, "28.20"),
+        (" 28.25 ", 1, "28.3"),
+        # As the number that its sensor makes of it: 28.15 is a little less
+        # than that in binary, and the frontend rounds what it is
+        ("28.15", 1, "28.1"),
+        (28.15, 1, "28.1"),
         # Only a number: a state, and a switch, are listed as received
         ("Running", 1, "Running"),
+        ("", 1, None),
         (True, 1, "True"),
+        (False, 0, "False"),
+        # What cannot be written out is listed as received, not refused
+        (10**400, 2, str(10**400)),
+        (1e30, 2, "1e+30"),
+        (float("inf"), 1, "inf"),
+        (float("nan"), 1, "nan"),
+        ("1e999", 1, "1e999"),
+        ("nan", 1, "nan"),
     ],
 )
 def test_a_number_is_written_with_the_decimals_of_its_entity(sample, precision, shown):
@@ -276,7 +299,8 @@ def test_a_number_is_written_with_the_decimals_of_its_entity(sample, precision, 
         default_selected=True,
         precision=precision,
     )
-    assert _signal_label(signal) == f"Speed ({shown})"
+    # A CAN signal without a sample is "not available"
+    assert _signal_label(signal) == f"Speed ({shown or 'not available'})"
 
 
 def test_a_senquip_that_has_logged_no_event_lists_the_event_by_its_name():
