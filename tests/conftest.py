@@ -69,6 +69,10 @@ _ha_binary_sensor = ModuleType("homeassistant.components.binary_sensor")
 _ha_binary_sensor.BinarySensorDeviceClass = ha_stubs.BinarySensorDeviceClass
 _ha_binary_sensor.BinarySensorEntity = ha_stubs.BinarySensorEntity
 
+# homeassistant.components.event
+_ha_event = ModuleType("homeassistant.components.event")
+_ha_event.EventEntity = ha_stubs.EventEntity
+
 # homeassistant.config_entries
 _ha_config_entries = ModuleType("homeassistant.config_entries")
 _ha_config_entries.ConfigEntry = ha_stubs.ConfigEntry
@@ -120,6 +124,9 @@ _ha_helpers_typing.StateType = ha_stubs.StateType
 _ha_helpers_event = ModuleType("homeassistant.helpers.event")
 _ha_helpers_event.async_call_later = ha_stubs.async_call_later
 
+_ha_helpers_start = ModuleType("homeassistant.helpers.start")
+_ha_helpers_start.async_at_started = ha_stubs.async_at_started
+
 # voluptuous stub
 class _VolMarker(str):
     """Schema key that compares and hashes as its name but keeps the default
@@ -148,6 +155,7 @@ sys.modules.update({
     "homeassistant.components.mqtt.models": _ha_mqtt_models,
     "homeassistant.components.sensor": _ha_sensor,
     "homeassistant.components.binary_sensor": _ha_binary_sensor,
+    "homeassistant.components.event": _ha_event,
     "homeassistant.config_entries": _ha_config_entries,
     "homeassistant.data_entry_flow": _ha_flow,
     "homeassistant.exceptions": _ha_exceptions,
@@ -160,6 +168,7 @@ sys.modules.update({
     "homeassistant.helpers.storage": _ha_helpers_storage,
     "homeassistant.helpers.typing": _ha_helpers_typing,
     "homeassistant.helpers.event": _ha_helpers_event,
+    "homeassistant.helpers.start": _ha_helpers_start,
     "voluptuous": _vol,
 })
 

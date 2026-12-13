@@ -25,8 +25,8 @@ What changed in each version, and what to check when updating, is in the [releas
   - DM1 from several ECUs on one port is combined: each lamp shows the most severe state (Active > Unknown > Off > Not Available) and the fault text lists every decoded fault
   - Multi-packet DM1 (2+ faults, sent as a BAM transfer) is detected and reported as "N Active Faults (details not decoded)". A Senquip payload holds one frame per CAN ID, so the individual DTCs cannot be reassembled; that ECU's lamps show `Unknown`, Active SPN/FMI show `Unknown`, and Occurrence Count keeps its last value. In the fault history, that ECU's previously known faults stay active until it sends a single-frame DM1 again
   - An ECU missing from a payload keeps its last DM1 state for up to 5 payloads, so the port values do not flicker when a frame is not captured. After that it is dropped; if no ECU is left the Active Fault shows `No DM1 Received` with lamps `Unknown`. This memory is cleared when the device goes offline or the port becomes unavailable
-  - `DM1 Fault History` sensor per J1939 port with DM1 signals selected: persistent log of past faults (SPN, FMI, description, lamps, first seen, last activated, cleared, activation count). Saved to `.storage` about a second after each change, so it survives restarts and power loss. Keeps up to 25 entries: the least recently active cleared faults are dropped first and active faults are never dropped
-  - A `senquip_dm1_fault` event is fired whenever a logged fault becomes active or clears (see [Fault events](#fault-events))
+  - `DM1 Fault History` sensor on every J1939 port, whatever signals are selected: persistent log of past faults (SPN, FMI, description, lamps, first seen, last activated, cleared, activation count). Saved to `.storage` about a second after each change, so it survives restarts and power loss. Keeps up to 25 entries: the least recently active cleared faults are dropped first and active faults are never dropped
+  - A `Fault` binary sensor on every J1939 port, on while an ECU reports a fault, and a `Fault Event` entity with an event for each fault that becomes active or clears (see [Acting on a fault](#acting-on-a-fault)). Neither needs a DM1 signal selected
 - J1939 engine diagnostics from EEC1 (PGN 61444):
   - `Engine Starter Mode` (SPN 1675): start not requested, starter active, start finished, or why a start is inhibited (engine running, not ready, driveline engaged, immobilizer, starter over-temperature, unknown)
   - `Source Address of Controlling Device` (SPN 1483): which controller is commanding the engine (e.g. `39` = 0x27, the MAN control system)
@@ -52,36 +52,58 @@ What changed in each version, and what to check when updating, is in the [releas
 - CAN frame history: the integration records the CAN frames it receives, so `Configure` can offer CAN signals while the engines are off (see [Recorded CAN frames](#recorded-can-frames))
 - Diagnostics output includes `selected_signals`, `port_configs`, protocol-specific CAN summaries, and how many CAN frames are recorded per port
 
-## Fault events
+## Acting on a fault
 
-The `DM1 Fault History` sensor fires `senquip_dm1_fault` on the event bus each time a fault becomes active or clears. A fault that stays active fires no further events, and a change of lamps or description on an active fault is not an event. Events need the `DM1 Fault History` entity: it exists when any DM1 signal is selected on the port, and disabling it stops the events.
+Every J1939 port has three entities for the faults that its ECUs report in DM1. They are there whatever signals are selected on the port.
 
-| Field | Description |
+- **`Fault`**, a binary sensor of the problem class, is on while an ECU on the port reports an active fault. Its attributes say how many (`active_faults`) and which (`description`, worded as the `DM1 Active Fault` sensor). It shows what is reported now: it is off when no ECU reports a fault and when none sends DM1 at all, and unavailable while the port has no data. A fault that was active when the engine was switched off is not shown again until an ECU reports it. Service-only faults (DM53) do not turn it on
+- **`Fault Event`**, an event entity, has an event each time a fault becomes active or clears. The event type is `active` or `cleared` and the attributes describe the fault (table below). A fault that stays active is no further event, and a change of lamps or description on an active fault is none either. When an event is made, the sensors already show the values of the message it came in, so an automation can read them
+- **`DM1 Fault History`**, a sensor, is the log that the events come from. Its state is the number of logged faults, and its `faults` attribute lists them
+
+The log keeps a fault active until its ECU reports it gone. After an engine was switched off with a fault active, `DM1 Fault History` therefore still counts it under `active_faults` while `Fault` is unavailable. The fault is logged as cleared, with an event, when that ECU next sends a DM1 message without it.
+
+| Attribute of an event | Description |
 | --- | --- |
-| `status` | `active` or `cleared` |
+| `event_type` | `active` or `cleared` |
 | `spn`, `fmi` | Fault SPN and FMI (`null` for a multi-packet DM1 whose faults cannot be decoded) |
 | `description` | Fault text, e.g. `SPN 520202: Engine Start Prevented (FMI 14: Special Instructions)` |
 | `lamps` | Lamps reported Active with the fault, e.g. `["Red Stop"]` |
 | `source_address` | J1939 source address of the ECU reporting the fault |
 | `occurrence_count`, `count` | ECU occurrence count; number of times the log has seen the fault activate |
 | `first_seen`, `last_activated`, `cleared` | ISO timestamps (UTC) |
-| `device_id`, `device_name` | Home Assistant device of the CAN port (`device_name` is the port's name, or your rename of the device if you set one) |
-| `senquip_id`, `port`, `entity_id` | Senquip device ID, CAN port and the fault history sensor |
 
-Example automation sending a phone notification:
+Example automation sending a phone notification when a fault becomes active on a port named `Main engine`:
 
 ```yaml
 triggers:
-  - trigger: event
-    event_type: senquip_dm1_fault
-    event_data:
-      status: active
+  - trigger: event.received
+    target:
+      entity_id: event.main_engine_fault_event
+    options:
+      event_type:
+        - active
 actions:
   - action: notify.mobile_app_my_phone
     data:
-      title: "{{ trigger.event.data.device_name }} fault"
-      message: "{{ trigger.event.data.description }} {{ trigger.event.data.lamps | join(', ') }}"
+      title: "Main engine fault"
+      message: "{{ trigger.to_state.attributes.description }} {{ trigger.to_state.attributes.lamps | join(', ') }}"
 ```
+
+To act for as long as a fault lasts, trigger on the `Fault` sensor turning on or off instead.
+
+A message that arrives while the integration is being set up or reloaded is logged as soon as the entities are in place, and a fault in it is an event then. While Home Assistant itself is starting, faults are logged once it has started, when automations are ready for the event. So a fault that became active while Home Assistant was restarting is an event after the restart.
+
+### The `senquip_dm1_fault` event
+
+The `DM1 Fault History` sensor also fires `senquip_dm1_fault` on the event bus each time a fault becomes active or clears, and not while that sensor is disabled. The event is deprecated in favour of the `Fault Event` entity and will be removed in a later version.
+
+Its data is that of the table above, with `status` in place of `event_type`, and:
+
+| Field | Description |
+| --- | --- |
+| `active` | Whether the fault is active after this change |
+| `device_id`, `device_name` | Home Assistant device of the CAN port (`device_name` is the port's name, or your rename of the device if you set one) |
+| `senquip_id`, `port`, `entity_id` | Senquip device ID, CAN port and the fault history sensor |
 
 ## Supported CAN Protocols
 

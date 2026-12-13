@@ -1,4 +1,4 @@
-"""Tests for the DM1 fault history log and its sensor entity."""
+"""Tests for the DM1 fault log, the coordinator that keeps it and its sensor entity."""
 
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -7,11 +7,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from custom_components.senquip import async_remove_entry
+from custom_components.senquip import _async_stop_coordinator, async_remove_entry
 from custom_components.senquip.coordinator import SenquipDataCoordinator
 from custom_components.senquip.can_profiles.loader import discover_profiles
 from custom_components.senquip.fault_history import (
+    FAULT_TRANSITIONS_KEPT,
     DM1FaultLog,
+    PortFaults,
     fault_history_store_key,
     legacy_fault_history_store_key,
 )
@@ -199,6 +201,69 @@ class TestDM1FaultLog:
 
 
 # ---------------------------------------------------------------------------
+# PortFaults
+# ---------------------------------------------------------------------------
+
+class TestPortFaults:
+    def test_the_revision_counts_the_changes_to_the_log(self):
+        faults = PortFaults()
+        assert faults.revision == 0
+        assert faults.observe([_report()], T0) is False
+        assert faults.revision == 0
+        assert faults.observe([EMERGENCY_STOP], T0) is True
+        assert faults.revision == 1
+        assert faults.observe([EMERGENCY_STOP], T0 + timedelta(seconds=5)) is False
+        assert faults.revision == 1
+        # A change that is no transition counts as well
+        assert faults.observe([dict(EMERGENCY_STOP, occurrence_count=3)], T0) is True
+        assert faults.revision == 2
+        assert faults.transitions_after(1) == (1, [])
+
+    def test_every_reader_takes_each_transition_once(self):
+        faults = PortFaults()
+        faults.observe([EMERGENCY_STOP], T0)
+        last, [raised] = faults.transitions_after(0)
+        assert (last, raised["status"], raised["spn"]) == (1, "active", 520198)
+        assert faults.transitions_after(last) == (1, [])
+        # Another reader, which has taken none yet, still gets it
+        assert [t["status"] for t in faults.transitions_after(0)[1]] == ["active"]
+
+        faults.observe([_report()], T0 + timedelta(minutes=1))
+        last, [cleared] = faults.transitions_after(last)
+        assert (last, cleared["status"]) == (2, "cleared")
+        assert [t["status"] for t in faults.transitions_after(0)[1]] == ["active", "cleared"]
+
+    def test_a_reader_gets_copies(self):
+        faults = PortFaults()
+        faults.observe([EMERGENCY_STOP], T0)
+        [first] = faults.transitions_after(0)[1]
+        first["lamps"].append("changed")
+        first["status"] = "changed"
+        [second] = faults.transitions_after(0)[1]
+        assert (second["status"], second["lamps"]) == ("active", ["Protect"])
+
+    def test_only_the_latest_transitions_are_kept(self):
+        faults = PortFaults()
+        for step in range(FAULT_TRANSITIONS_KEPT):
+            report = EMERGENCY_STOP if step % 2 == 0 else _report()
+            faults.observe([report], T0 + timedelta(minutes=step))
+        assert len(faults.transitions_after(0)[1]) == FAULT_TRANSITIONS_KEPT
+        faults.observe([EMERGENCY_STOP], T0 + timedelta(days=1))
+        last, kept = faults.transitions_after(0)
+        assert (last, len(kept)) == (FAULT_TRANSITIONS_KEPT + 1, FAULT_TRANSITIONS_KEPT)
+        # The numbers go on, so a reader that was up to date gets only the new one
+        assert len(faults.transitions_after(FAULT_TRANSITIONS_KEPT)[1]) == 1
+
+    def test_a_log_that_is_read_in_brings_no_transition(self):
+        stored = DM1FaultLog()
+        stored.observe([EMERGENCY_STOP], T0)
+        faults = PortFaults()
+        faults.log = DM1FaultLog.from_dict(stored.as_dict())
+        assert faults.observe([EMERGENCY_STOP], T0 + timedelta(minutes=1)) is False
+        assert (faults.revision, faults.transitions_after(0)) == (0, (0, []))
+
+
+# ---------------------------------------------------------------------------
 # Coordinator + entity integration
 # ---------------------------------------------------------------------------
 
@@ -206,7 +271,8 @@ def _man_profiles():
     return discover_profiles(Path("custom_components/senquip/can_profiles"))
 
 
-def _coordinator(selected):
+def _coordinator(selected, can1=None, logging=True):
+    """A coordinator that feeds its fault logs, as it does once the platforms are set up."""
     entry = ConfigEntry(
         data={
             "device_id": "test_dev",
@@ -214,7 +280,8 @@ def _coordinator(selected):
             "mqtt_topic": "senquip/test",
             "selected_signals": selected,
             "port_configs": {
-                "can1": {"family": "can", "active": True, "protocol": "j1939", "profiles": []},
+                "can1": can1
+                or {"family": "can", "active": True, "protocol": "j1939", "profiles": []},
                 "can2": {
                     "family": "can",
                     "active": True,
@@ -224,7 +291,10 @@ def _coordinator(selected):
             },
         }
     )
-    return entry, SenquipDataCoordinator(MagicMock(), entry, _man_profiles())
+    coordinator = SenquipDataCoordinator(MagicMock(), entry, _man_profiles())
+    if logging:
+        coordinator.async_start_fault_logging()
+    return entry, coordinator
 
 
 def _payload(can2_dm1):
@@ -237,10 +307,15 @@ def _payload(can2_dm1):
     }
 
 
+FAULT = "C1FF06F0E201FFFF"
+NO_FAULT = "C0FF00000000FFFF"
+CAN2_KEY = fault_history_store_key("test_dev", "can2")
+
+
 class TestCoordinatorDM1Reports:
     def test_reports_collected_without_dm1_signals_selected(self):
         _, coord = _coordinator(["can.can2.j1939.spn190"])
-        coord._parse_payload(_payload("C1FF06F0E201FFFF"))
+        coord._parse_payload(_payload(FAULT))
         [report] = coord.get_dm1_reports("can2")
         assert report["source_address"] == MAN_SA
         assert report["active_spn"] == 520198
@@ -250,20 +325,425 @@ class TestCoordinatorDM1Reports:
 
     def test_reports_reset_when_payload_has_no_dm1(self):
         _, coord = _coordinator(["can.can2.j1939.spn190"])
-        coord._parse_payload(_payload("C1FF06F0E201FFFF"))
+        coord._parse_payload(_payload(FAULT))
         coord._parse_payload({"deviceid": "test_dev", "can2": [{"id": 217056256, "data": "3FFFCD883927F4FF"}]})
         assert coord.get_dm1_reports("can2") == []
 
 
+class TestCoordinatorFaultLogs:
+    def test_every_j1939_port_is_logged_whatever_is_selected(self):
+        _, coord = _coordinator(["can.can2.j1939.spn190"])
+        assert coord.fault_ports == ["can1", "can2"]
+        coord._parse_payload(_payload(FAULT))
+        [entry] = coord.get_port_faults("can2").log.entries
+        assert (entry["source_address"], entry["spn"], entry["fmi"]) == (MAN_SA, 520198, 2)
+        assert entry["active"] is True
+        assert coord.get_port_faults("can1").log.entries == []
+
+    @pytest.mark.parametrize(
+        "can1",
+        [
+            {"family": "can", "active": True, "protocol": "nmea2000", "profiles": []},
+            {"family": "can", "active": False, "protocol": "j1939", "profiles": []},
+        ],
+        ids=["not decoded", "switched off"],
+    )
+    def test_a_port_that_is_not_decoded_as_j1939_has_no_log(self, can1):
+        _, coord = _coordinator([], can1=can1)
+        assert coord.fault_ports == ["can2"]
+        assert coord.get_port_faults("can1") is None
+        assert coord.get_reported_faults("can1") is None
+
+    def test_cleared_by_the_next_payload_without_the_fault(self):
+        _, coord = _coordinator([])
+        coord._parse_payload(_payload(FAULT))
+        coord._parse_payload(_payload(NO_FAULT))
+        faults = coord.get_port_faults("can2")
+        assert faults.log.active_count == 0
+        assert [t["status"] for t in faults.transitions_after(0)[1]] == ["active", "cleared"]
+
+    def test_saved_on_change_and_loaded_at_the_next_start(self):
+        _, coord = _coordinator([])
+        store = coord._fault_stores["can2"]
+        assert store.key == CAN2_KEY
+        assert store.kwargs.get("atomic_writes") is True
+        coord._parse_payload(_payload(NO_FAULT))
+        assert store.save_calls == 0  # nothing changed, nothing saved
+        coord._parse_payload(_payload(FAULT))
+        assert (store.save_calls, store.delay) == (1, 1)
+        coord._parse_payload(_payload(FAULT))
+        assert store.save_calls == 1
+        store.flush()
+
+        # A new coordinator (after a restart or a reload) reads the log
+        _, restarted = _coordinator([])
+        assert restarted.get_port_faults("can2").log.entries == []
+        asyncio.run(restarted.async_load_fault_logs())
+        faults = restarted.get_port_faults("can2")
+        assert faults.log.entries == coord.get_port_faults("can2").log.entries
+        # What was read is no change to tell the entities of
+        assert (faults.revision, faults.transitions_after(0)) == (0, (0, []))
+        assert restarted._fault_stores["can2"].save_calls == 0
+        # The fault is still active: carrying on is no change either
+        restarted._parse_payload(_payload(FAULT))
+        assert faults.revision == 0
+
+    def test_a_port_without_a_saved_log_starts_empty_and_writes_no_file(self):
+        _, coord = _coordinator([])
+        asyncio.run(coord.async_load_fault_logs())
+        assert coord.get_port_faults("can2").log.entries == []
+        assert Store.saved == {}
+
+    def test_a_log_that_cannot_be_read_is_left_on_disk(self, caplog):
+        """Its port logs faults for this run and never writes over the file."""
+        Store.saved[CAN2_KEY] = {"entries": ["what is on disk"]}
+        _, coord = _coordinator([])
+
+        async def fail():
+            raise OSError("cannot read")
+
+        coord._fault_stores["can2"].async_load = fail
+        asyncio.run(coord.async_load_fault_logs())
+        assert "Could not read the fault log of can2 on test_dev" in caplog.text
+        assert list(coord._fault_stores) == ["can1"]
+
+        coord._parse_payload(_payload(FAULT))
+        assert coord.get_port_faults("can2").log.active_count == 1
+        assert coord._fault_logs_changed == set()
+        asyncio.run(_async_stop_coordinator(coord))
+        assert Store.saved[CAN2_KEY] == {"entries": ["what is on disk"]}
+
+    def test_a_log_that_cannot_be_read_does_not_cost_the_other(self):
+        can1_key = fault_history_store_key("test_dev", "can1")
+        stored = DM1FaultLog()
+        stored.observe([EMERGENCY_STOP], T0)
+        Store.saved[CAN2_KEY] = stored.as_dict()
+        _, coord = _coordinator([])
+
+        async def fail():
+            raise OSError("cannot read")
+
+        coord._fault_stores["can1"].async_load = fail
+        asyncio.run(coord.async_load_fault_logs())
+        assert len(coord.get_port_faults("can2").log.entries) == 1
+        assert list(coord._fault_stores) == ["can2"]
+        assert can1_key not in Store.saved
+
+    def test_pending_save_written_when_the_coordinator_stops(self):
+        """Stopping writes at once, so no delayed save lands after a removal."""
+        _, coord = _coordinator([])
+        coord._parse_payload(_payload(FAULT))
+        assert CAN2_KEY not in Store.saved  # still pending
+        asyncio.run(_async_stop_coordinator(coord))
+        assert len(Store.saved[CAN2_KEY]["entries"]) == 1
+        assert coord._fault_logs_changed == set()
+        asyncio.run(async_remove_entry(MagicMock(), ConfigEntry(data={"device_id": "test_dev"})))
+        coord._fault_stores["can2"].flush()  # nothing pending any more
+        assert CAN2_KEY not in Store.saved
+
+    def test_a_stop_writes_only_the_logs_that_changed(self):
+        _, coord = _coordinator([])
+        asyncio.run(_async_stop_coordinator(coord))
+        assert Store.saved.keys() & {CAN2_KEY, fault_history_store_key("test_dev", "can1")} == set()
+
+        coord._parse_payload(_payload(FAULT))
+        asyncio.run(_async_stop_coordinator(coord))
+        assert list(Store.saved.keys() & {CAN2_KEY, fault_history_store_key("test_dev", "can1")}) == [CAN2_KEY]
+        # Written, and nothing has changed since
+        del Store.saved[CAN2_KEY]
+        asyncio.run(_async_stop_coordinator(coord))
+        assert CAN2_KEY not in Store.saved
+
+    def test_a_stop_also_writes_a_log_that_its_delayed_save_has_written(self):
+        """That write may still be under way. The stop's own write waits for it,
+        so nothing lands after the file is deleted or read by the next coordinator."""
+        _, coord = _coordinator([])
+        coord._parse_payload(_payload(FAULT))
+        coord._fault_stores["can2"].flush()  # the delayed save has run
+        del Store.saved[CAN2_KEY]
+        asyncio.run(_async_stop_coordinator(coord))
+        assert len(Store.saved[CAN2_KEY]["entries"]) == 1
+
+    def test_totals_that_cannot_be_written_do_not_cost_the_fault_logs(self, caplog):
+        _, coord = _coordinator([])
+        coord._parse_payload(_payload(FAULT))
+
+        async def unwritable():
+            raise OSError("disk full")
+
+        coord.async_save_held_totals = unwritable
+        asyncio.run(_async_stop_coordinator(coord))
+        assert "Could not save the held running totals" in caplog.text
+        assert len(Store.saved[CAN2_KEY]["entries"]) == 1
+
+    def test_a_cancelled_stop_still_writes_the_fault_logs(self):
+        """Left pending, the delayed save would land after the next coordinator's."""
+        _, coord = _coordinator([])
+        coord._parse_payload(_payload(FAULT))
+
+        async def cancelled():
+            raise asyncio.CancelledError
+
+        coord.async_save_held_totals = cancelled
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(_async_stop_coordinator(coord))
+        assert len(Store.saved[CAN2_KEY]["entries"]) == 1
+        assert coord._fault_logs_changed == set()
+
+    def test_one_log_that_cannot_be_saved_does_not_stop_the_other(self, caplog):
+        _, coord = _coordinator([])
+        dm1 = {"id": 0x18FECA00, "data": FAULT}
+        coord._parse_payload({"deviceid": "test_dev", "can1": [dm1], "can2": [dm1]})
+        assert coord._fault_logs_changed == {"can1", "can2"}
+
+        async def fail(data):
+            raise OSError("disk full")
+
+        coord._fault_stores["can1"].async_save = fail
+        asyncio.run(coord.async_save_fault_logs())
+        assert "Could not save the fault log of can1 on test_dev" in caplog.text
+        assert len(Store.saved[CAN2_KEY]["entries"]) == 1
+        assert coord._fault_logs_changed == set()
+
+    def test_one_write_that_is_cancelled_does_not_stop_the_other(self):
+        """Its delayed save would otherwise land after the coordinator has stopped."""
+        _, coord = _coordinator([])
+        dm1 = {"id": 0x18FECA00, "data": FAULT}
+        coord._parse_payload({"deviceid": "test_dev", "can1": [dm1], "can2": [dm1]})
+
+        async def cancelled(data):
+            raise asyncio.CancelledError
+
+        coord._fault_stores["can1"].async_save = cancelled
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(coord.async_save_fault_logs())
+        assert len(Store.saved[CAN2_KEY]["entries"]) == 1
+        assert coord._fault_stores["can2"]._pending is None
+
+    def test_a_change_after_a_write_at_once_is_scheduled_again(self):
+        """The write at once replaces the delayed save that was waiting."""
+        _, coord = _coordinator([])
+        store = coord._fault_stores["can2"]
+        coord._parse_payload(_payload(FAULT))
+        asyncio.run(coord.async_save_fault_logs())
+        coord._parse_payload(_payload(NO_FAULT))
+        assert store.save_calls == 2
+        store.flush()
+        assert Store.saved[CAN2_KEY]["entries"][0]["active"] is False
+
+    def test_a_log_that_keeps_changing_is_written_once_per_delay(self):
+        """Home Assistant restarts a delayed save's timer on every call, so a fault
+        that comes and goes with every payload would never be written."""
+        _, coord = _coordinator([])
+        store = coord._fault_stores["can2"]
+        for dm1 in (FAULT, NO_FAULT, FAULT):
+            coord._parse_payload(_payload(dm1))
+        assert store.save_calls == 1
+        store.flush()
+        [entry] = Store.saved[CAN2_KEY]["entries"]
+        assert (entry["count"], entry["active"]) == (2, True)  # as it is when written
+
+        coord._parse_payload(_payload(NO_FAULT))
+        assert store.save_calls == 2
+
+    def test_a_log_that_fails_does_not_cost_the_values(self, caplog):
+        _, coord = _coordinator(["can.can2.j1939.spn190"])
+
+        def fail(reports, now):
+            raise RuntimeError("broken log")
+
+        coord.get_port_faults("can1").observe = fail
+        data = coord._parse_payload(_payload(FAULT))
+        assert "can.can2.j1939.spn190" in data
+        assert "Could not log the faults of can1 on test_dev" in caplog.text
+        # ...nor the log of the other port
+        assert coord.get_port_faults("can2").log.active_count == 1
+
+    def test_setup_reads_the_logs_first_and_feeds_them_last(self, monkeypatch):
+        """No payload is logged while a file is being read, and none before the
+        entities are there to tell of it. The event entities are added last."""
+        import custom_components.senquip as integration
+
+        order = []
+
+        async def loaded(self):
+            order.append("logs read")
+
+        async def subscribed(self):
+            order.append("subscribed")
+
+        async def ready(hass):
+            return True
+
+        async def forward(entry, platforms):
+            order.append(list(platforms))
+
+        monkeypatch.setattr(SenquipDataCoordinator, "async_load_fault_logs", loaded)
+        monkeypatch.setattr(SenquipDataCoordinator, "async_subscribe", subscribed)
+        monkeypatch.setattr(
+            SenquipDataCoordinator,
+            "async_start_fault_logging",
+            lambda self: order.append("logs fed"),
+        )
+        monkeypatch.setattr(integration.mqtt, "async_wait_for_mqtt_client", ready)
+        entry, _ = _coordinator([], logging=False)
+
+        async def run_now(func, *args):
+            return func(*args)
+
+        hass = MagicMock()
+        hass.async_add_executor_job = run_now
+        hass.config_entries.async_forward_entry_setups = forward
+        assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
+        assert order == [
+            "logs read",
+            "subscribed",
+            ["sensor", "binary_sensor"],
+            ["event"],
+            "logs fed",
+        ]
+
+    def test_a_payload_before_the_entities_is_logged_when_they_are_there(self):
+        """Logged with no entity to tell of it, a fault would be in the saved log
+        without ever having been an event."""
+        _, coord = _coordinator([], logging=False)
+        coord._parse_payload(_payload(FAULT))
+        faults = coord.get_port_faults("can2")
+        assert (faults.log.entries, faults.revision) == ([], 0)
+        assert len(coord.get_dm1_reports("can2")) == 1
+        asyncio.run(_async_stop_coordinator(coord))  # as when a platform fails
+        assert CAN2_KEY not in Store.saved
+
+        coord.async_start_fault_logging()
+        assert faults.log.active_count == 1
+        assert [t["status"] for t in faults.transitions_after(0)[1]] == ["active"]
+        # ...and the entities are told at once, not with the next payload
+        assert coord.listener_updates == 1
+
+    def test_starting_to_log_with_nothing_new_tells_the_entities_nothing(self):
+        _, coord = _coordinator([], logging=False)
+        coord.async_start_fault_logging()
+        coord._parse_payload(_payload(NO_FAULT))
+        coord.async_stop_fault_logging()
+        coord.async_start_fault_logging()
+        assert coord.listener_updates == 0
+
+    def test_no_payload_is_logged_while_the_entities_are_removed(self):
+        _, coord = _coordinator([])
+        coord.async_stop_fault_logging()
+        coord._parse_payload(_payload(FAULT))
+        assert coord.get_port_faults("can2").log.entries == []
+        asyncio.run(_async_stop_coordinator(coord))
+        assert CAN2_KEY not in Store.saved
+
+    @pytest.mark.parametrize("unloaded", [True, False])
+    def test_an_unload_stops_the_logging_and_a_failed_one_starts_it_again(self, unloaded):
+        import custom_components.senquip as integration
+
+        entry, coord = _coordinator([])
+        entry.runtime_data = coord
+        fed = []
+
+        async def unload(entry, platforms):
+            # A payload that arrives while the entities are being removed
+            fed.append(coord._fault_logging)
+            coord._parse_payload(_payload(FAULT))
+            return unloaded
+
+        hass = MagicMock()
+        hass.config_entries.async_unload_platforms = unload
+        assert asyncio.run(integration.async_unload_entry(hass, entry)) is unloaded
+        assert fed == [False]
+        if unloaded:
+            assert coord.get_port_faults("can2").log.entries == []
+            assert CAN2_KEY not in Store.saved
+        else:
+            # Still loaded: the entities are there, and are told of what they missed
+            assert coord.get_port_faults("can2").log.active_count == 1
+            assert coord.listener_updates == 1
+
+    def test_a_failed_unload_does_not_start_logging_that_had_not_begun(self):
+        """Home Assistant has yet to start: the logs are fed when it has."""
+        import custom_components.senquip as integration
+
+        entry, coord = _coordinator([], logging=False)
+        entry.runtime_data = coord
+
+        async def unload(entry, platforms):
+            coord._parse_payload(_payload(FAULT))
+            return False
+
+        hass = MagicMock()
+        hass.config_entries.async_unload_platforms = unload
+        assert asyncio.run(integration.async_unload_entry(hass, entry)) is False
+        assert coord._fault_logging is False
+        assert coord.get_port_faults("can2").log.entries == []
+
+    def test_the_logs_are_fed_once_home_assistant_has_started(self, monkeypatch):
+        """Automations arm their triggers at the end of the start, so an event
+        that is made before that triggers none of them."""
+        import custom_components.senquip as integration
+
+        waiting = []
+
+        def at_started(hass, job):
+            waiting.append(job)
+            return "what ends the wait"
+
+        async def subscribed(self):
+            pass
+
+        async def ready(hass):
+            return True
+
+        async def forward(entry, platforms):
+            pass
+
+        async def run_now(func, *args):
+            return func(*args)
+
+        monkeypatch.setattr(integration, "async_at_started", at_started)
+        monkeypatch.setattr(SenquipDataCoordinator, "async_subscribe", subscribed)
+        monkeypatch.setattr(integration.mqtt, "async_wait_for_mqtt_client", ready)
+        entry, _ = _coordinator([], logging=False)
+        hass = MagicMock()
+        hass.async_add_executor_job = run_now
+        hass.config_entries.async_forward_entry_setups = forward
+        assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
+
+        coord = entry.runtime_data
+        # An unload before Home Assistant has started ends the wait
+        assert entry.on_unload == ["what ends the wait"]
+        coord._parse_payload(_payload(FAULT))
+        assert coord.get_port_faults("can2").log.entries == []
+
+        [job] = waiting
+        job(hass)
+        assert coord.get_port_faults("can2").log.active_count == 1
+        assert coord.listener_updates == 1
+
+
 class TestFaultHistorySensor:
-    def test_created_only_for_ports_with_dm1_selected(self):
+    def test_created_for_every_j1939_port(self):
+        """Also for a port without a DM1 signal: its faults are logged all the same."""
         entry, coord = _coordinator(["can.can1.j1939.spn190", "can.can2.j1939.dm1.active_fault"])
         entry.runtime_data = coord
         added = []
         asyncio.run(async_setup_entry(MagicMock(), entry, added.extend))
         history = [e for e in added if isinstance(e, SenquipDM1FaultHistorySensor)]
-        assert len(history) == 1
-        assert history[0]._attr_unique_id == "test_dev_can.can2.j1939.dm1.fault_history"
+        assert [e._attr_unique_id for e in history] == [
+            "test_dev_can.can1.j1939.dm1.fault_history",
+            "test_dev_can.can2.j1939.dm1.fault_history",
+        ]
+
+    def test_not_created_for_a_port_without_a_log(self):
+        entry, coord = _coordinator(
+            [], can1={"family": "can", "active": True, "protocol": "nmea2000", "profiles": []}
+        )
+        entry.runtime_data = coord
+        added = []
+        asyncio.run(async_setup_entry(MagicMock(), entry, added.extend))
+        assert [e._attr_unique_id for e in added] == ["test_dev_can.can2.j1939.dm1.fault_history"]
 
     def test_logs_and_clears_from_coordinator_updates(self):
         _, coord = _coordinator(["can.can2.j1939.dm1.active_fault"])
@@ -271,7 +751,7 @@ class TestFaultHistorySensor:
         assert sensor.native_value == 0
         assert sensor.available is True
 
-        coord._parse_payload(_payload("C1FF06F0E201FFFF"))
+        coord._parse_payload(_payload(FAULT))
         sensor._handle_coordinator_update()
         assert sensor.native_value == 1
         attrs = sensor.extra_state_attributes
@@ -279,7 +759,7 @@ class TestFaultHistorySensor:
         assert attrs["last_fault"].startswith("SPN 520198: Emergency Stop")
         assert attrs["faults"][0]["lamps"] == ["Protect"]
 
-        coord._parse_payload(_payload("C0FF00000000FFFF"))
+        coord._parse_payload(_payload(NO_FAULT))
         sensor._handle_coordinator_update()
         attrs = sensor.extra_state_attributes
         assert sensor.native_value == 1
@@ -289,81 +769,57 @@ class TestFaultHistorySensor:
     def test_state_written_only_on_change(self):
         _, coord = _coordinator(["can.can2.j1939.dm1.active_fault"])
         sensor = SenquipDM1FaultHistorySensor(coord, "can2", "test_dev", "Test")
-        coord._parse_payload(_payload("C0FF00000000FFFF"))
+        coord._parse_payload(_payload(NO_FAULT))
         sensor._handle_coordinator_update()
         assert sensor.state_writes == 0
-        coord._parse_payload(_payload("C1FF06F0E201FFFF"))
+        coord._parse_payload(_payload(FAULT))
         sensor._handle_coordinator_update()
         sensor._handle_coordinator_update()
         assert sensor.state_writes == 1
+        # A change of the log that is no transition is shown as well
+        coord._parse_payload(_payload("C1FF06F0E203FFFF"))
+        sensor._handle_coordinator_update()
+        assert sensor.state_writes == 2
+        assert sensor.extra_state_attributes["faults"][0]["occurrence_count"] == 3
+
+    def test_the_log_of_the_other_port_writes_no_state(self):
+        _, coord = _coordinator([])
+        can1 = SenquipDM1FaultHistorySensor(coord, "can1", "test_dev", "Test")
+        coord._parse_payload(_payload(FAULT))
+        can1._handle_coordinator_update()
+        assert (can1.state_writes, can1.native_value) == (0, 0)
 
     def test_faults_attribute_excluded_from_recorder(self):
         assert "faults" in SenquipDM1FaultHistorySensor._unrecorded_attributes
 
-    def test_payload_before_entity_added_is_logged(self):
-        _, coord = _coordinator(["can.can2.j1939.dm1.active_fault"])
-        coord._parse_payload(_payload("C1FF06F0E201FFFF"))
+    def test_a_payload_before_the_entity_is_shown_and_fired_once_the_logs_are_fed(self):
+        _, coord = _coordinator(["can.can2.j1939.dm1.active_fault"], logging=False)
+        coord._parse_payload(_payload(FAULT))
         sensor = SenquipDM1FaultHistorySensor(coord, "can2", "test_dev", "Test")
         asyncio.run(sensor.async_added_to_hass())
-        assert sensor.extra_state_attributes["active_faults"] == 1
+        # The entity writes no state itself while it is added, and fires no event
+        assert (sensor.native_value, sensor.state_writes) == (0, 0)
+        assert coord.hass.bus.async_fire.call_count == 0
 
-    def test_saved_to_store_on_change_and_loaded_on_startup(self):
-        _, coord = _coordinator(["can.can2.j1939.dm1.active_fault"])
-        original = SenquipDM1FaultHistorySensor(coord, "can2", "test_dev", "Test")
-        coord._parse_payload(_payload("C0FF00000000FFFF"))
-        original._handle_coordinator_update()
-        assert original._store.save_calls == 0  # nothing changed, nothing saved
-        coord._parse_payload(_payload("C1FF06F0E201FFFF"))
-        original._handle_coordinator_update()
-        assert original._store.save_calls == 1
-        assert original._store.key == fault_history_store_key("test_dev", "can2")
-        assert original._store.kwargs.get("atomic_writes") is True
-        original._store.flush()
-
-        # A new entity (e.g. after restart) loads the log from .storage
-        coord._dm1_reports = {}
-        restored = SenquipDM1FaultHistorySensor(coord, "can2", "test_dev", "Test")
-        asyncio.run(restored.async_added_to_hass())
-        assert restored.native_value == 1
-        assert restored.extra_state_attributes["faults"] == original.extra_state_attributes["faults"]
-
-    def test_update_during_load_does_not_overwrite_history(self):
-        """A payload landing while .storage is read must not save the empty log."""
-        stored = DM1FaultLog()
-        for spn in (100, 110, 520198):
-            stored.observe([_report(spn=spn, fmi=1, desc=f"F{spn}")], T0 + timedelta(minutes=spn % 7))
-        key = fault_history_store_key("test_dev", "can2")
-        Store.saved[key] = stored.as_dict()
-
-        _, coord = _coordinator(["can.can2.j1939.dm1.active_fault"])
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "test_dev", "Test")
-        real_load = sensor._store.async_load
-
-        async def load_with_racing_update():
-            # The last stored fault is still active; a payload repeating it arrives mid-load
-            coord._dm1_reports = {"can2": [_report(spn=520198, fmi=1, desc="F520198")]}
-            sensor._handle_coordinator_update()
-            return await real_load()
-
-        sensor._store.async_load = load_with_racing_update
-        asyncio.run(sensor.async_added_to_hass())
-        sensor._store.flush()
-        assert len(Store.saved[key]["entries"]) == 3
-        assert sensor.native_value == 3
-
-    def test_pending_save_flushed_on_removal(self):
-        """Removal writes immediately so no delayed save lands after deletion."""
-        _, coord = _coordinator(["can.can2.j1939.dm1.active_fault"])
-        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "test_dev", "Test")
-        coord._parse_payload(_payload("C1FF06F0E201FFFF"))
+        coord.async_start_fault_logging()
+        assert coord.listener_updates == 1
         sensor._handle_coordinator_update()
-        key = fault_history_store_key("test_dev", "can2")
-        assert key not in Store.saved  # still pending
-        asyncio.run(sensor.async_will_remove_from_hass())
-        assert len(Store.saved[key]["entries"]) == 1
-        asyncio.run(async_remove_entry(MagicMock(), ConfigEntry(data={"device_id": "test_dev"})))
-        sensor._store.flush()  # nothing pending any more
-        assert key not in Store.saved
+        assert (sensor.native_value, sensor.extra_state_attributes["active_faults"]) == (1, 1)
+        assert sensor.state_writes == 1
+        assert coord.hass.bus.async_fire.call_count == 1
+
+    def test_a_loaded_log_is_shown_without_a_change_to_write(self):
+        stored = DM1FaultLog()
+        stored.observe([EMERGENCY_STOP], T0)
+        Store.saved[CAN2_KEY] = stored.as_dict()
+        _, coord = _coordinator([])
+        asyncio.run(coord.async_load_fault_logs())
+        sensor = SenquipDM1FaultHistorySensor(coord, "can2", "test_dev", "Test")
+        sensor._handle_coordinator_update()
+        assert sensor.native_value == 1
+        assert sensor.extra_state_attributes["faults"] == stored.entries
+        assert sensor.state_writes == 0
+        assert coord.hass.bus.async_fire.call_count == 0
 
     def test_multi_packet_dm1_logged_and_cleared(self):
         _, coord = _coordinator(["can.can2.j1939.dm1.active_fault"])
@@ -380,7 +836,7 @@ class TestFaultHistorySensor:
         assert entry["active"] is True
         # Back to a single-frame no-fault DM1 from the same source clears it
         coord._parse_payload({"deviceid": "test_dev", "can2": [
-            {"id": 0x18FECA00, "data": "C0FF00000000FFFF"},
+            {"id": 0x18FECA00, "data": NO_FAULT},
         ]})
         sensor._handle_coordinator_update()
         assert sensor.extra_state_attributes["faults"][0]["active"] is False

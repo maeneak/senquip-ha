@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -15,11 +14,9 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import StateType
 
 from .const import (
-    CAN_PORTS,
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
     CONF_SELECTED_SIGNALS,
@@ -30,16 +27,7 @@ from .const import (
 )
 from .device import port_names, signal_device_info
 from .entity import SenquipEntity
-from .fault_history import (
-    FAULT_HISTORY_SAVE_DELAY,
-    FAULT_HISTORY_STORE_VERSION,
-    LEGACY_BIG_ENDIAN_PORTS,
-    LEGACY_BIG_ENDIAN_PROFILE,
-    LEGACY_BIG_ENDIAN_SOURCES,
-    DM1FaultLog,
-    fault_history_store_key,
-    legacy_fault_history_store_key,
-)
+from .fault_history import PortFaults
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -116,17 +104,14 @@ async def async_setup_entry(
             )
         )
 
-    for port_id in CAN_PORTS:
-        runtime = coordinator.get_can_runtime(port_id)
-        if runtime is None or runtime[0].protocol_id != "j1939":
-            continue
-        dm1_prefix = f"can.{port_id}.j1939.dm1."
-        if any(key.startswith(dm1_prefix) for key in selected):
-            entities.append(
-                SenquipDM1FaultHistorySensor(
-                    coordinator, port_id, device_id, names.get(port_id, device_name), via_device_id
-                )
+    # Whatever signals are selected: the coordinator logs the faults of
+    # every J1939 port
+    for port_id in coordinator.fault_ports:
+        entities.append(
+            SenquipDM1FaultHistorySensor(
+                coordinator, port_id, device_id, names.get(port_id, device_name), via_device_id
             )
+        )
 
     if entities:
         async_add_entities(entities)
@@ -246,13 +231,20 @@ class SenquipSensorEntity(SenquipEntity, SensorEntity):
 
 
 class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
-    """Persistent log of DM1 faults seen on a J1939 CAN port.
+    """The log of DM1 faults seen on a J1939 CAN port.
 
     State is the number of logged faults; the log itself is exposed in the
-    ``faults`` attribute. The log is saved to its own .storage file shortly
-    after every change so it survives restarts and power loss.
+    ``faults`` attribute. The coordinator keeps the log and saves it to
+    .storage (``PortFaults``); this entity shows it.
 
-    Each fault becoming active or clearing fires an ``EVENT_DM1_FAULT`` event.
+    Each fault becoming active or clearing fires an ``EVENT_DM1_FAULT`` event
+    on the bus, for as long as this entity is there to fire it. The port's
+    fault event entity tells the same and replaces that event.
+
+    Both are done when the coordinator has an update, never while the
+    entity is being added: Home Assistant drops a state that is written
+    then, and the state is to be there before the event. The coordinator
+    feeds the logs only once the entities are added.
     """
 
     # Its name is in translations/, its icon in icons.json
@@ -279,117 +271,26 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
         self._attr_device_info = signal_device_info(
             signal_key, device_id, port_name, via_device_id
         )
-        self._log = DM1FaultLog()
-        self._store: Store = Store(
-            coordinator.hass,
-            FAULT_HISTORY_STORE_VERSION,
-            fault_history_store_key(device_id, port_id),
-            atomic_writes=True,
-        )
-
-    async def async_added_to_hass(self) -> None:
-        """Load the persisted fault log, then start listening for updates.
-
-        Loading first means no coordinator update can land on the empty
-        placeholder log while the file is being read.
-        """
-        stored = await self._store.async_load()
-        if stored is not None:
-            self._log = DM1FaultLog.from_dict(stored)
-        else:
-            await self._migrate_legacy_log()
-        await super().async_added_to_hass()
-        # Catch a payload that arrived before this entity was listening
-        if self._observe_latest():
-            self._schedule_save()
-            self.async_write_ha_state()
-            self._fire_transitions()
-
-    async def _migrate_legacy_log(self) -> None:
-        """Load the log that 0.7.0 saved, correct its SPNs and save it.
-
-        0.7.0 kept the log under the legacy store key, in format 1 (big-endian
-        SPNs on the MAN profile's port). The result is saved to the current
-        key at once, so the correction can never be applied twice. A log that
-        only 0.6.0 saved, in restore-state data, is no longer read.
-        """
-        legacy = await Store(
-            self.coordinator.hass,
-            FAULT_HISTORY_STORE_VERSION,
-            legacy_fault_history_store_key(self._device_id, self._port_id),
-        ).async_load()
-        if legacy is None:
-            return
-        self._log = DM1FaultLog.from_dict(legacy)
-        self._convert_big_endian_spns()
-        await self._store.async_save(self._log.as_dict())
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Flush any pending save so it cannot land after the file is deleted."""
-        await super().async_will_remove_from_hass()
-        await self._store.async_save(self._log.as_dict())
+        self._faults: PortFaults = coordinator.get_port_faults(port_id)
+        # The revision of the log that the state shows, and the number of the
+        # last transition that an event was fired for
+        self._shown_revision = 0
+        self._last_transition = 0
 
     @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Nothing to move: nothing here is kept under the entity ID.
-
-        The log's file is named after the Senquip and the port, and an event
-        takes the entity ID at the moment it is fired.
-
-        That this method is defined is what matters. This class has add and
-        remove hooks, and until 2027.11 Home Assistant removes such a sensor
-        of a custom integration and adds it again when its entity ID is
-        changed, unless the class defines this method. Then the ID is changed
-        in place, and the log is not written and read back for it.
-        """
-
-    def _convert_big_endian_spns(self) -> bool:
-        """Correct SPNs that 0.7.0 decoded big-endian.
-
-        Only the bundled MAN profile ever used big-endian, with DM1 options
-        fixed in that release: on can2, for the MAN source addresses. The
-        decision uses those fixed rules, not today's decoder, so it holds
-        even if the profile fails to load. A 0.7.0 store may also hold
-        entries that 0.6.0 logged; they get the same rule.
-        """
-        port = self._port_id
-        if (
-            port not in LEGACY_BIG_ENDIAN_PORTS
-            or LEGACY_BIG_ENDIAN_PROFILE not in self.coordinator.get_port_profile_names(port)
-        ):
-            return False
-        runtime = self.coordinator.get_can_runtime(port)
-        decoder = runtime[1] if runtime is not None else None
-
-        def describe(source: int, spn: int, fmi: int) -> str:
-            if decoder is None:
-                return f"SPN {spn} (FMI {fmi})"
-            return decoder.get_fault_description(
-                spn, fmi, decoder.get_dm1_custom_fault_spns(port, source)
-            )
-
-        return self._log.convert_big_endian_spns(
-            lambda source: source in LEGACY_BIG_ENDIAN_SOURCES,
-            describe,
+    def _handle_coordinator_update(self) -> None:
+        """Write the state if the log changed, then fire the new transitions."""
+        if self._faults.revision != self._shown_revision:
+            self._shown_revision = self._faults.revision
+            # State first, so automations triggered by the event read the new log
+            self.async_write_ha_state()
+        self._last_transition, transitions = self._faults.transitions_after(
+            self._last_transition
         )
+        self._fire_transitions(transitions)
 
-    def _schedule_save(self) -> None:
-        """Write the log to .storage after a short delay.
-
-        The data is read when the write happens, so it is always the current log.
-        """
-        self._store.async_delay_save(lambda: self._log.as_dict(), FAULT_HISTORY_SAVE_DELAY)
-
-    def _observe_latest(self) -> bool:
-        """Feed the latest payload's DM1 frames into the log."""
-        return self._log.observe(
-            self.coordinator.get_dm1_reports(self._port_id),
-            datetime.now(timezone.utc),
-        )
-
-    def _fire_transitions(self) -> None:
+    def _fire_transitions(self, transitions: list[dict[str, Any]]) -> None:
         """Fire an event for each fault that became active or cleared."""
-        transitions = self._log.pop_transitions()
         if not transitions:
             return
         registry_entry = getattr(self, "registry_entry", None)
@@ -400,44 +301,41 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
             if device is not None:
                 device_name = device.name_by_user or device.name or device_name
         for transition in transitions:
-            self.coordinator.hass.bus.async_fire(
-                EVENT_DM1_FAULT,
-                {
-                    **transition,
-                    "device_id": ha_device_id,
-                    "device_name": device_name,
-                    "senquip_id": self._device_id,
-                    "port": self._port_id,
-                    "entity_id": getattr(self, "entity_id", None),
-                },
-            )
+            try:
+                self.coordinator.hass.bus.async_fire(
+                    EVENT_DM1_FAULT,
+                    {
+                        **transition,
+                        "device_id": ha_device_id,
+                        "device_name": device_name,
+                        "senquip_id": self._device_id,
+                        "port": self._port_id,
+                        "entity_id": getattr(self, "entity_id", None),
+                    },
+                )
+            except Exception:  # noqa: BLE001 - the other events are still fired
+                _LOGGER.exception(
+                    "Could not fire %s for a fault on %s", EVENT_DM1_FAULT, self._port_id
+                )
 
     @property
     def available(self) -> bool:
         """The log is history, so it stays available while the device is offline."""
         return True
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Update the log; write state only when it changed."""
-        if self._observe_latest():
-            self._schedule_save()
-            # State first, so automations triggered by the event read the new log
-            self.async_write_ha_state()
-            self._fire_transitions()
-
     @property
     def native_value(self) -> StateType:
         """Return the number of logged faults."""
-        return len(self._log.entries)
+        return len(self._faults.log.entries)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the fault log."""
-        entries = self._log.entries
+        log = self._faults.log
+        entries = log.entries
         latest = entries[0] if entries else None
         return {
-            "active_faults": self._log.active_count,
+            "active_faults": log.active_count,
             "last_fault": latest["description"] if latest else None,
             "last_fault_time": latest["last_activated"] if latest else None,
             "faults": entries,

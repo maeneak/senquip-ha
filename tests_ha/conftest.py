@@ -36,7 +36,7 @@ import pytest  # noqa: E402
 from homeassistant import bootstrap, config_entries, loader  # noqa: E402
 from homeassistant.components import mqtt as ha_mqtt  # noqa: E402
 from homeassistant.components.mqtt.models import ReceiveMessage  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import CoreState, HomeAssistant  # noqa: E402
 from paho.mqtt.client import topic_matches_sub  # noqa: E402
 
 
@@ -70,6 +70,9 @@ async def hass(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[
     hass.config_entries = config_entries.ConfigEntries(hass, {})
     assert await bootstrap.async_load_base_functionality(hass) is not False
     await hass.config_entries.async_initialize()
+    # A core that has started, which is when an entry is mostly set up or
+    # reloaded. A test of the start itself sets the state back first
+    hass.set_state(CoreState.running)
     yield hass
     await hass.async_stop(force=True)
 

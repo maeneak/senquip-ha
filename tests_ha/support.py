@@ -27,8 +27,8 @@ DEVICE = "DEMOSTBD1"
 NAME = "Starboard Senquip"
 TOPIC = "senquip/quad/stbd/json"
 
-# Both CAN ports are J1939, CAN 2 with the bundled engine profile. DM1 is
-# selected on both, so each port has a fault history sensor
+# Both CAN ports are J1939, CAN 2 with the bundled engine profile, so each
+# port has its fault entities. A DM1 signal is selected on both
 SELECTED = [
     "internal.main.vin",
     "can.can1.j1939.spn190",

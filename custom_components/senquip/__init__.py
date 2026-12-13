@@ -8,9 +8,10 @@ from typing import Any
 
 from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from .can_catalogue import CAN_CATALOGUE_STORE_VERSION, can_catalogue_store_key
@@ -25,6 +26,7 @@ from .const import (
     DOMAIN,
     HELD_TOTALS_STORE_VERSION,
     PLATFORMS,
+    PLATFORMS_SET_UP_LAST,
     deserialize_port_configs,
     held_totals_store_key,
 )
@@ -254,6 +256,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> b
     coordinator = SenquipDataCoordinator(hass, entry, available_profiles)
     await coordinator.async_load_can_catalogue()
     await coordinator.async_load_held_totals()
+    await coordinator.async_load_fault_logs()
     try:
         await coordinator.async_subscribe()
         # Once, and before the platforms: a port sub-device can only link to a
@@ -262,7 +265,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> b
         # A port that is switched off has no entity to rename its device
         async_refresh_port_device_names(hass, entry)
         entry.runtime_data = coordinator
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        # The coordinator updates its entities in the order they were added.
+        # With the event entities added last, a fault is an event when the
+        # sensors already show the payload that it came in
+        await hass.config_entries.async_forward_entry_setups(
+            entry, [name for name in PLATFORMS if name not in PLATFORMS_SET_UP_LAST]
+        )
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS_SET_UP_LAST)
+        # Only now: a fault that is logged with no entity to tell of it would
+        # never be an event. And only when Home Assistant has started:
+        # automations arm their triggers at the end of its start, so an
+        # event that is made before that triggers none of them
+        @callback
+        def start_fault_logging(_hass: HomeAssistant) -> None:
+            coordinator.async_start_fault_logging()
+
+        entry.async_on_unload(async_at_started(hass, start_fault_logging))
     except BaseException:
         # Home Assistant does not unload an entry that failed to set up, so
         # nothing else would stop this coordinator or take it off the entry
@@ -289,15 +307,26 @@ async def _async_stop_coordinator(coordinator: SenquipDataCoordinator) -> None:
             await coordinator.async_save_held_totals()
         except Exception:  # noqa: BLE001 - nor on the held totals
             _LOGGER.exception("Could not save the held running totals")
+        finally:
+            # Nor those of the fault logs, which log their own failures
+            await coordinator.async_save_fault_logs()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> bool:
     """Unload a Senquip config entry."""
     # Stop the coordinator only once the platforms are gone: an entry whose
     # unload failed stays loaded and still needs its data
+    coordinator = entry.runtime_data
+    # While the entities go, a payload changes no fault log: there would be
+    # no event for the change, and the coordinator that follows would not
+    # see one
+    were_fed = coordinator.async_stop_fault_logging()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        await _async_stop_coordinator(entry.runtime_data)
+        await _async_stop_coordinator(coordinator)
+    elif were_fed:
+        # Not if Home Assistant has yet to start: they are fed when it has
+        coordinator.async_start_fault_logging()
 
     return unload_ok
 

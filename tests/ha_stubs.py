@@ -60,6 +60,7 @@ class SensorEntity:
 class BinarySensorDeviceClass(enum.StrEnum):
     CONNECTIVITY = "connectivity"
     RUNNING = "running"
+    PROBLEM = "problem"
     BATTERY = "battery"
     MOTION = "motion"
 
@@ -75,6 +76,31 @@ class BinarySensorEntity:
     @property
     def is_on(self) -> bool | None:
         return None
+
+
+# ---------------------------------------------------------------------------
+# homeassistant.components.event
+# ---------------------------------------------------------------------------
+
+class EventEntity:
+    """Stub event entity. ``events`` lists what was triggered: (type, attributes).
+
+    As in Home Assistant, an event of a type that the entity does not
+    list is refused.
+    """
+
+    _attr_has_entity_name: bool = False
+    _attr_unique_id: str | None = None
+    _attr_name: str | None = None
+    _attr_device_class: Any = None
+    _attr_entity_category: Any = None
+    _attr_device_info: Any = None
+    _attr_event_types: list[str]
+
+    def _trigger_event(self, event_type, event_attributes=None):
+        if event_type not in self._attr_event_types:
+            raise ValueError(f"Invalid event type {event_type}")
+        self.__dict__.setdefault("events", []).append((event_type, event_attributes))
 
 
 # ---------------------------------------------------------------------------
@@ -274,9 +300,14 @@ class DataUpdateCoordinator:
         self.hass = hass
         self.data = None
         self.name = name
+        # How often the entities were told of an update without new data
+        self.listener_updates = 0
 
     def async_set_updated_data(self, data):
         self.data = data
+
+    def async_update_listeners(self):
+        self.listener_updates += 1
 
     def __class_getitem__(cls, item):
         return cls
@@ -366,6 +397,11 @@ class ConfigEntry:
         self.title = entry_id
         self.version = version
         self.minor_version = minor_version
+        # What Home Assistant calls when the entry is unloaded
+        self.on_unload = []
+
+    def async_on_unload(self, func):
+        self.on_unload.append(func)
 
 
 class _FlowHandler:
@@ -511,6 +547,15 @@ ConfigFlowResult = dict
 # ---------------------------------------------------------------------------
 # homeassistant.core
 # ---------------------------------------------------------------------------
+
+def async_at_started(hass, at_start_cb):
+    """homeassistant.helpers.start: Home Assistant has started, so the job runs at once.
+
+    Returns what cancels the wait, as the real one does.
+    """
+    at_start_cb(hass)
+    return lambda: None
+
 
 def callback(func):
     """Decorator stub — just returns the function."""

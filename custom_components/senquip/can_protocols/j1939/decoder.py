@@ -101,6 +101,11 @@ class DM1SourceTracker:
         self._reports.clear()
         self._missed.clear()
 
+    @property
+    def reports(self) -> list[dict]:
+        """The latest report of each source that has not aged out."""
+        return list(self._reports.values())
+
     def update(self, current: dict[int, dict]) -> tuple[list[dict], bool]:
         """Merge one port payload's reports.
 

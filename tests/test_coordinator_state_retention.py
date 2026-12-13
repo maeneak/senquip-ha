@@ -547,6 +547,19 @@ def test_stopping_writes_the_totals_at_once_if_one_has_changed():
     assert TOTALS_KEY not in Store.saved
 
 
+def test_stopping_also_writes_totals_that_the_delayed_save_has_written():
+    """That write may still be under way. The stop's own write waits for it, so
+    nothing lands after the file is deleted or read by the next coordinator."""
+    coordinator, stub = _total_coordinator()
+    _feed(coordinator, stub, [100.0])
+    coordinator._held_totals_store.flush()  # the delayed save has run
+    del Store.saved[TOTALS_KEY]
+
+    asyncio.run(_async_stop_coordinator(coordinator))
+
+    assert Store.saved[TOTALS_KEY] == {"totals": {stub.KEY: 100.0}}
+
+
 def test_a_held_total_is_not_written_while_a_lower_reading_is_refused():
     coordinator, stub = _total_coordinator()
     _feed(coordinator, stub, [5000.0])
