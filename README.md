@@ -91,7 +91,7 @@ actions:
 
 To act for as long as a fault lasts, trigger on the `Fault` sensor turning on or off instead.
 
-A message that arrives while the integration is starting or being reloaded is logged as soon as the entities are in place, and a fault in it is an event then.
+A message that arrives while the integration is being set up or reloaded is logged as soon as the entities are in place, and a fault in it is an event then. While Home Assistant itself is starting, faults are logged once it has started, when automations are ready for the event. So a fault that became active while Home Assistant was restarting is an event after the restart.
 
 ### The `senquip_dm1_fault` event
 

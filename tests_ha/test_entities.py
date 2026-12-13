@@ -8,7 +8,8 @@ import logging
 from pathlib import Path
 
 from homeassistant.components import mqtt as ha_mqtt
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import trigger as trigger_helper
@@ -523,6 +524,91 @@ async def test_a_fault_in_a_retained_payload_is_an_event_when_the_entities_are_t
         # ...once: the fault still active in the next payload is nothing new
         await _publish(hass, mqtt, {**ENGINE_ON_WITH_FAULT, "ts": ENGINE_ON_WITH_FAULT["ts"] + 1})
         assert (len(triggered), len(heard)) == (1, 1)
+    finally:
+        detach()
+    assert errors(caplog) == []
+
+
+async def _on_an_active_fault(hass: HomeAssistant, entity_id: str) -> tuple[list[dict], object]:
+    """Attach the trigger of the README's automation. Returns what it triggered, and what detaches it."""
+    written = cv.TRIGGER_SCHEMA(
+        [
+            {
+                "trigger": "event.received",
+                "target": {"entity_id": entity_id},
+                "options": {"event_type": ["active"]},
+            }
+        ]
+    )
+    config = await trigger_helper.async_validate_trigger_config(hass, written)
+    triggered: list[dict] = []
+
+    async def action(variables: dict, context=None) -> None:
+        triggered.append(variables["trigger"])
+
+    detach = await trigger_helper.async_initialize_triggers(
+        hass, config, action, DOMAIN, "fault test", logging.getLogger(__name__).log
+    )
+    return triggered, detach
+
+
+async def test_two_faults_in_one_payload_trigger_an_automation_twice(
+    hass: HomeAssistant, mqtt, caplog
+) -> None:
+    """Their events are made one right after the other, each with a state of its own."""
+    await set_up(hass, add_entry(hass))
+    await _publish(hass, mqtt, ENGINE_ON)
+    entity_id = state_of(hass, "can2_fault_event", "event").entity_id
+    triggered, detach = await _on_an_active_fault(hass, entity_id)
+    try:
+        await _publish(
+            hass,
+            mqtt,
+            {
+                **ENGINE_ON_WITH_FAULT,
+                "can2": [*ENGINE_ON_WITH_FAULT["can2"], SECOND_FAULT_FRAME],
+            },
+        )
+        assert sorted(trigger["to_state"].attributes["spn"] for trigger in triggered) == [
+            520198,
+            520202,
+        ]
+    finally:
+        detach()
+    assert errors(caplog) == []
+
+
+async def test_a_fault_that_came_while_home_assistant_started_is_an_event_once_it_has(
+    hass: HomeAssistant, mqtt, caplog
+) -> None:
+    """Automations arm their triggers at the end of the start, just before
+    Home Assistant says that it has started. An event that is made before
+    that triggers none, and the fault would then be in the log as nothing new.
+    """
+    hass.set_state(CoreState.not_running)
+    await set_up(hass, add_entry(hass))
+    entity_id = state_of(hass, "can2_fault_event", "event").entity_id
+    await _publish(hass, mqtt, ENGINE_ON_WITH_FAULT)
+
+    # What the port reports is shown. Nothing is logged yet, and nothing told
+    assert state_of(hass, "can2_fault", "binary_sensor").state == "on"
+    assert state_of(hass, "can.can2.j1939.dm1.fault_history").state == "0"
+    assert hass.states.get(entity_id).state == "unknown"
+
+    triggered, detach = await _on_an_active_fault(hass, entity_id)
+    try:
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+        history = state_of(hass, "can.can2.j1939.dm1.fault_history")
+        assert (history.state, history.attributes["active_faults"]) == ("1", 1)
+        assert hass.states.get(entity_id).attributes["event_type"] == "active"
+        assert [trigger["to_state"].attributes["spn"] for trigger in triggered] == [520198]
+
+        # From then on with every payload
+        await _publish(hass, mqtt, ENGINE_ON_FAULT_CLEARED)
+        assert hass.states.get(entity_id).attributes["event_type"] == "cleared"
     finally:
         detach()
     assert errors(caplog) == []

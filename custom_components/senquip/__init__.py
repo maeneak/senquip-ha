@@ -8,9 +8,10 @@ from typing import Any
 
 from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from .can_catalogue import CAN_CATALOGUE_STORE_VERSION, can_catalogue_store_key
@@ -272,8 +273,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> b
         )
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS_SET_UP_LAST)
         # Only now: a fault that is logged with no entity to tell of it would
-        # never be an event
-        coordinator.async_start_fault_logging()
+        # never be an event. And only when Home Assistant has started:
+        # automations arm their triggers at the end of its start, so an
+        # event that is made before that triggers none of them
+        @callback
+        def start_fault_logging(_hass: HomeAssistant) -> None:
+            coordinator.async_start_fault_logging()
+
+        entry.async_on_unload(async_at_started(hass, start_fault_logging))
     except BaseException:
         # Home Assistant does not unload an entry that failed to set up, so
         # nothing else would stop this coordinator or take it off the entry
@@ -313,11 +320,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> 
     # While the entities go, a payload changes no fault log: there would be
     # no event for the change, and the coordinator that follows would not
     # see one
-    coordinator.async_stop_fault_logging()
+    were_fed = coordinator.async_stop_fault_logging()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         await _async_stop_coordinator(coordinator)
-    else:
+    elif were_fed:
+        # Not if Home Assistant has yet to start: they are fed when it has
         coordinator.async_start_fault_logging()
 
     return unload_ok

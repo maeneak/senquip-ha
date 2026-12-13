@@ -61,10 +61,11 @@ def fault_history_store_key(device_id: str, port_id: str) -> str:
 def legacy_fault_history_store_key(device_id: str, port_id: str) -> str:
     """Return the .storage key 0.7.0 used, holding format 1 logs.
 
-    0.8.0 reads it once when its own store is missing, corrects the SPNs and
-    saves to the new key, so a log can never be corrected twice (after a
-    crash before saving, or a downgrade and upgrade). It is left in place for
-    a downgrade and deleted with the config entry.
+    It is read once, when the port has no store of its own: the SPNs are
+    corrected and the log is saved to the new key, so a log can never be
+    corrected twice. The file is deleted at the next start that finds the
+    port's own store, and with the config entry: a downgrade to 0.7.0 no
+    longer finds its log.
     """
     return f"senquip.dm1_fault_history.{device_id}.{port_id}"
 

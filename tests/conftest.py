@@ -124,6 +124,9 @@ _ha_helpers_typing.StateType = ha_stubs.StateType
 _ha_helpers_event = ModuleType("homeassistant.helpers.event")
 _ha_helpers_event.async_call_later = ha_stubs.async_call_later
 
+_ha_helpers_start = ModuleType("homeassistant.helpers.start")
+_ha_helpers_start.async_at_started = ha_stubs.async_at_started
+
 # voluptuous stub
 class _VolMarker(str):
     """Schema key that compares and hashes as its name but keeps the default
@@ -165,6 +168,7 @@ sys.modules.update({
     "homeassistant.helpers.storage": _ha_helpers_storage,
     "homeassistant.helpers.typing": _ha_helpers_typing,
     "homeassistant.helpers.event": _ha_helpers_event,
+    "homeassistant.helpers.start": _ha_helpers_start,
     "voluptuous": _vol,
 })
 

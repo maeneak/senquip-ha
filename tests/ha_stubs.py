@@ -397,6 +397,11 @@ class ConfigEntry:
         self.title = entry_id
         self.version = version
         self.minor_version = minor_version
+        # What Home Assistant calls when the entry is unloaded
+        self.on_unload = []
+
+    def async_on_unload(self, func):
+        self.on_unload.append(func)
 
 
 class _FlowHandler:
@@ -542,6 +547,15 @@ ConfigFlowResult = dict
 # ---------------------------------------------------------------------------
 # homeassistant.core
 # ---------------------------------------------------------------------------
+
+def async_at_started(hass, at_start_cb):
+    """homeassistant.helpers.start: Home Assistant has started, so the job runs at once.
+
+    Returns what cancels the wait, as the real one does.
+    """
+    at_start_cb(hass)
+    return lambda: None
+
 
 def callback(func):
     """Decorator stub — just returns the function."""

@@ -472,24 +472,28 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def async_start_fault_logging(self) -> None:
         """Feed the fault logs from now on: the entities are there to tell of a change.
 
-        Called when the platforms are set up. A change that is logged while
-        no entity listens is in the saved log without ever having been an
-        event, and the coordinator that follows this one reads it as nothing
-        new. So the reports of a payload that came before the entities are
-        logged here, and the entities are told at once.
+        Called when the platforms are set up and Home Assistant has started.
+        A change that is logged while no entity listens, or before the
+        automations are armed, is in the saved log without ever having been
+        an event that something could act on, and the coordinator that
+        follows this one reads it as nothing new. So the reports of the
+        latest payload that came before are logged here, and the entities
+        are told at once.
         """
         self._fault_logging = True
         if self._log_faults(self._dm1_reports):
             self.async_update_listeners()
 
     @callback
-    def async_stop_fault_logging(self) -> None:
+    def async_stop_fault_logging(self) -> bool:
         """Feed the fault logs no longer: the entities are being removed.
 
         What a payload reports from now on is logged by the coordinator that
-        follows this one, as a change.
+        follows this one, as a change. Returns whether the logs were fed.
         """
+        were_fed = self._fault_logging
         self._fault_logging = False
+        return were_fed
 
     def _log_faults(self, dm1_reports: dict[str, list[dict[str, Any]]]) -> bool:
         """Feed a payload's DM1 reports into the fault logs. Never raises.

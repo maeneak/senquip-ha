@@ -662,6 +662,66 @@ class TestCoordinatorFaultLogs:
             assert coord.get_port_faults("can2").log.active_count == 1
             assert coord.listener_updates == 1
 
+    def test_a_failed_unload_does_not_start_logging_that_had_not_begun(self):
+        """Home Assistant has yet to start: the logs are fed when it has."""
+        import custom_components.senquip as integration
+
+        entry, coord = _coordinator([], logging=False)
+        entry.runtime_data = coord
+
+        async def unload(entry, platforms):
+            coord._parse_payload(_payload(FAULT))
+            return False
+
+        hass = MagicMock()
+        hass.config_entries.async_unload_platforms = unload
+        assert asyncio.run(integration.async_unload_entry(hass, entry)) is False
+        assert coord._fault_logging is False
+        assert coord.get_port_faults("can2").log.entries == []
+
+    def test_the_logs_are_fed_once_home_assistant_has_started(self, monkeypatch):
+        """Automations arm their triggers at the end of the start, so an event
+        that is made before that triggers none of them."""
+        import custom_components.senquip as integration
+
+        waiting = []
+
+        def at_started(hass, job):
+            waiting.append(job)
+            return "what ends the wait"
+
+        async def subscribed(self):
+            pass
+
+        async def ready(hass):
+            return True
+
+        async def forward(entry, platforms):
+            pass
+
+        async def run_now(func, *args):
+            return func(*args)
+
+        monkeypatch.setattr(integration, "async_at_started", at_started)
+        monkeypatch.setattr(SenquipDataCoordinator, "async_subscribe", subscribed)
+        monkeypatch.setattr(integration.mqtt, "async_wait_for_mqtt_client", ready)
+        entry, _ = _coordinator([], logging=False)
+        hass = MagicMock()
+        hass.async_add_executor_job = run_now
+        hass.config_entries.async_forward_entry_setups = forward
+        assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
+
+        coord = entry.runtime_data
+        # An unload before Home Assistant has started ends the wait
+        assert entry.on_unload == ["what ends the wait"]
+        coord._parse_payload(_payload(FAULT))
+        assert coord.get_port_faults("can2").log.entries == []
+
+        [job] = waiting
+        job(hass)
+        assert coord.get_port_faults("can2").log.active_count == 1
+        assert coord.listener_updates == 1
+
 
 class TestFaultHistorySensor:
     def test_created_for_every_j1939_port(self):
