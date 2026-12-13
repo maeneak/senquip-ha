@@ -1,5 +1,10 @@
 {
     "entity": {
+        "event": {
+            "fault": {
+                "default": "mdi:alert-decagram-outline"
+            }
+        },
         "sensor": {
             "dm1_active_fault": {
                 "default": "mdi:engine"

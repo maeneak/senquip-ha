@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,10 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.senquip.can_catalogue import can_catalogue_store_key
 from custom_components.senquip.const import CONF_SELECTED_SIGNALS, DOMAIN, held_totals_store_key
 from custom_components.senquip.coordinator import SenquipDataCoordinator
-from custom_components.senquip.fault_history import fault_history_store_key
+from custom_components.senquip.fault_history import (
+    fault_history_store_key,
+    legacy_fault_history_store_key,
+)
 from support import (
     DEVICE,
     ENGINE_HOURS,
@@ -42,8 +46,12 @@ ALL_UNIQUE_IDS = sorted(
         f"{DEVICE}_connectivity",
         f"{DEVICE}_can1_connectivity",
         f"{DEVICE}_can1_device_active",
+        f"{DEVICE}_can1_fault",
+        f"{DEVICE}_can1_fault_event",
         f"{DEVICE}_can2_connectivity",
         f"{DEVICE}_can2_device_active",
+        f"{DEVICE}_can2_fault",
+        f"{DEVICE}_can2_fault_event",
     ]
 )
 
@@ -74,22 +82,76 @@ async def test_setup_loads_the_entry_and_adds_every_entity(hass: HomeAssistant, 
     assert errors(caplog) == []
 
 
-@pytest.mark.storage({fault_history_store_key(DEVICE, "can1"): {"format": 2, "entries": []}})
-async def test_both_fault_history_sensors_are_added_when_the_first_reads_its_log(
+_LOGGED_FAULT = {
+    "source_address": 0,
+    "spn": 110,
+    "fmi": 0,
+    "description": "SPN 110: Engine Coolant Temperature (FMI 0: Data Valid - Above Normal Range)",
+    "lamps": ["Amber Warning"],
+    "occurrence_count": 1,
+    "count": 2,
+    "active": False,
+    "first_seen": "2026-11-27T02:40:31.246622+00:00",
+    "last_activated": "2026-11-27T03:04:56.228856+00:00",
+    "cleared": "2026-11-27T03:05:06.191136+00:00",
+}
+
+
+@pytest.mark.storage(
+    {fault_history_store_key(DEVICE, "can1"): {"format": 2, "entries": [_LOGGED_FAULT]}}
+)
+async def test_the_fault_logs_are_read_before_the_entities_are_added(
     hass: HomeAssistant, mqtt, caplog
 ) -> None:
-    """Reading the log makes the platform wait while it adds the first sensor.
+    """The coordinator reads them, so no platform waits and every entity is added.
 
-    An entity added after that wait was refused by Home Assistant 2026.9 on
-    when its device info named the Senquip by identifier (fixed in 0.11.4).
+    Until 0.19.0 the first fault history sensor read its log while it was
+    added. An entity added after that wait was refused by Home Assistant
+    2026.9 on when its device info named the Senquip by identifier (fixed
+    in 0.11.4).
     """
     entry = add_entry(hass)
 
     assert await set_up(hass, entry) is True
 
     assert _unique_ids(hass, entry) == ALL_UNIQUE_IDS
-    assert state_of(hass, "can.can1.j1939.dm1.fault_history") is not None
-    assert state_of(hass, "can.can2.j1939.dm1.fault_history") is not None
+    history = state_of(hass, "can.can1.j1939.dm1.fault_history")
+    assert (history.state, history.attributes["active_faults"]) == ("1", 0)
+    assert history.attributes["faults"] == [_LOGGED_FAULT]
+    assert state_of(hass, "can.can2.j1939.dm1.fault_history").state == "0"
+    # What was read is no event
+    assert state_of(hass, "can1_fault_event", "event").state == "unknown"
+    assert errors(caplog) == []
+
+
+@pytest.mark.storage(
+    {
+        legacy_fault_history_store_key(DEVICE, "can2"): {
+            "entries": [{**_LOGGED_FAULT, "spn": 22407, "fmi": 14, "active": True, "cleared": None}]
+        }
+    }
+)
+async def test_a_log_saved_by_0_7_0_is_taken_over_and_corrected(
+    hass: HomeAssistant, mqtt, tmp_path: Path, caplog
+) -> None:
+    """Its SPNs were read big-endian on the engine profile's port."""
+    entry = add_entry(hass)
+
+    assert await set_up(hass, entry) is True
+
+    history = state_of(hass, "can.can2.j1939.dm1.fault_history")
+    [fault] = history.attributes["faults"]
+    assert (fault["spn"], fault["fmi"], fault["count"]) == (520202, 14, 2)
+    assert fault["description"] == (
+        "SPN 520202: Engine Start Prevented (FMI 14: Special Instructions)"
+    )
+    # Saved under the current key at once, and the old file is left
+    storage = tmp_path / ".storage"
+    saved = json.loads((storage / fault_history_store_key(DEVICE, "can2")).read_text())
+    assert [e["spn"] for e in saved["data"]["entries"]] == [520202]
+    assert (storage / legacy_fault_history_store_key(DEVICE, "can2")).exists()
+    # A correction is no fault that became active
+    assert state_of(hass, "can2_fault_event", "event").state == "unknown"
     assert errors(caplog) == []
 
 

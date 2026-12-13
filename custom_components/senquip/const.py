@@ -23,7 +23,7 @@ from homeassistant.const import (
 )
 
 DOMAIN = "senquip"
-PLATFORMS = ["sensor", "binary_sensor"]
+PLATFORMS = ["sensor", "binary_sensor", "event"]
 
 # Config entry schema version. Minor 2 (0.11.1): signals from the built-in
 # VEP1 table renumbered to the J1939-71 layout (see migrations.py)
@@ -73,7 +73,8 @@ def held_totals_store_key(device_id: str) -> str:
     return f"senquip.held_totals.{device_id}"
 
 
-# Fired on the HA event bus when a DM1 fault becomes active or clears
+# Fired on the HA event bus when a DM1 fault becomes active or clears. The
+# fault event entity of the port tells the same, and replaces it
 EVENT_DM1_FAULT = "senquip_dm1_fault"
 
 DISCOVERY_TIMEOUT = 60

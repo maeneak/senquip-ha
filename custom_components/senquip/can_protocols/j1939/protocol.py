@@ -23,6 +23,7 @@ from ..base import (
     SIGNAL_KIND_UNRECOGNISED,
     PortDecode,
     ProtocolDiscoveredSignal,
+    ReportedFaults,
     is_all_ff_sample,
 )
 from .database import NOT_RECOMMENDED_SPNS, PGN_DATABASE, SPN_DATABASE
@@ -139,6 +140,9 @@ _DM53_META: dict[str, SensorMeta] = {
 # recognisable among the unrecognised frames offered as raw data
 _NETWORK_PGN_NAMES = NETWORK_PGNS
 
+# What is said of a port's faults while none of its ECUs sends DM1
+NO_DM1_RECEIVED = "No DM1 Received"
+
 # When sources disagree, the port-level lamp shows the most severe state
 _LAMP_SEVERITY: dict[str, int] = {"Active": 3, "Unknown": 2, "Off": 1, "Not Available": 0}
 
@@ -244,7 +248,7 @@ def _combine_dm1_reports(port_id: str, reports: list[dict[str, Any]]) -> dict[st
     if not reports:
         for field in _DM1_LAMP_FIELDS.values():
             values[prefix + field] = "Unknown"
-        values[prefix + "active_fault"] = "No DM1 Received"
+        values[prefix + "active_fault"] = NO_DM1_RECEIVED
         values[prefix + "active_spn"] = "Unknown"
         values[prefix + "active_fmi"] = "Unknown"
         return values
@@ -649,6 +653,22 @@ class J1939CANProtocol:
     ) -> dict[str, Any]:
         """Unknown PGNs and undecoded bits in known PGNs, from recorded frames."""
         return undecoded_report(frames, last_seen, decoder)
+
+    def reported_faults(self, decoder: J1939Decoder) -> ReportedFaults:
+        """The faults in the latest DM1 of each ECU on the port.
+
+        The count and the description of the port's active fault sensors,
+        whether or not those are selected. An ECU that has sent no DM1 for
+        a while reports none: J1939 has an active fault sent every second.
+        With no ECU left the count is zero, and the description says that
+        no DM1 was received. Service-only faults (DM53) light no lamp and
+        are not counted.
+        """
+        reports = decoder.dm1_tracker.reports
+        if not reports:
+            return ReportedFaults(0, NO_DM1_RECEIVED)
+        total, _, description = _describe_faults(reports)
+        return ReportedFaults(total, description)
 
     def reset_runtime_state(self, decoder: J1939Decoder) -> None:
         """Forget tracked DM1 / DM53 sources (device offline / port unavailable)."""

@@ -27,6 +27,7 @@ from .can_catalogue import (
     payload_time,
 )
 from .can_profiles.loader import CANProfile
+from .can_protocols.base import ReportedFaults
 from .can_protocols.registry import get_can_protocol
 from .const import (
     CAN_PORTS,
@@ -50,6 +51,17 @@ from .const import (
     SensorStateClass,
     deserialize_port_configs,
     held_totals_store_key,
+)
+from .fault_history import (
+    FAULT_HISTORY_SAVE_DELAY,
+    FAULT_HISTORY_STORE_VERSION,
+    LEGACY_BIG_ENDIAN_PORTS,
+    LEGACY_BIG_ENDIAN_PROFILE,
+    LEGACY_BIG_ENDIAN_SOURCES,
+    DM1FaultLog,
+    PortFaults,
+    fault_history_store_key,
+    legacy_fault_history_store_key,
 )
 from .payloads import can_frames, own_payload, payload_ts
 
@@ -160,6 +172,26 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Whether a held total has changed since the last write
         self._held_totals_save_pending = False
 
+        # The faults of every port that is decoded as J1939: a log of its
+        # ECUs' DM1 reports, kept in .storage, which the port's fault
+        # entities show. Kept whatever signals are selected
+        self._port_faults: dict[str, PortFaults] = {}
+        # Where each log is saved. A port whose file could not be read has
+        # none, and is not saved
+        self._fault_stores: dict[str, Store] = {}
+        # Ports whose log has changed since the last write
+        self._fault_saves_pending: set[str] = set()
+        for port, (protocol, _decoder) in self._can_runtime.items():
+            if protocol.protocol_id != CAN_PROTOCOL_J1939:
+                continue
+            self._port_faults[port] = PortFaults()
+            self._fault_stores[port] = Store(
+                hass,
+                FAULT_HISTORY_STORE_VERSION,
+                fault_history_store_key(self._device_id, port),
+                atomic_writes=True,
+            )
+
     async def async_load_can_catalogue(self) -> None:
         """Load recorded CAN frames. A failure starts an empty catalogue."""
         try:
@@ -255,6 +287,128 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _held_totals_data(self) -> dict[str, Any]:
         return {"totals": dict(self._held_totals)}
 
+    async def async_load_fault_logs(self) -> None:
+        """Read the fault log of each port from .storage.
+
+        Called before the subscription, so that no payload is logged while
+        a file is being read. A log that cannot be read stays on disk as it
+        is: its port starts with an empty log that is not saved, because a
+        write would replace the history.
+        """
+        for port_id, faults in self._port_faults.items():
+            store = self._fault_stores[port_id]
+            try:
+                stored = await store.async_load()
+                if stored is not None:
+                    faults.log = DM1FaultLog.from_dict(stored)
+                else:
+                    await self._async_migrate_legacy_fault_log(port_id, faults, store)
+            except Exception:  # noqa: BLE001 - never block setup on the fault log
+                _LOGGER.exception(
+                    "Could not read the fault log of %s on %s. The file is left as it "
+                    "is, and the faults of this port are not saved until the entry is "
+                    "loaded again",
+                    port_id,
+                    self._device_id,
+                )
+                del self._fault_stores[port_id]
+
+    async def _async_migrate_legacy_fault_log(
+        self, port_id: str, faults: PortFaults, store: Store
+    ) -> None:
+        """Take over the log that 0.7.0 saved: correct its SPNs and save it.
+
+        0.7.0 kept the log under the legacy store key, in format 1 (big-endian
+        SPNs on the MAN profile's port). The result is saved to the current
+        key at once, so the correction can never be applied twice. A log that
+        only 0.6.0 saved, in restore-state data, is no longer read.
+        """
+        legacy = await Store(
+            self.hass,
+            FAULT_HISTORY_STORE_VERSION,
+            legacy_fault_history_store_key(self._device_id, port_id),
+        ).async_load()
+        if legacy is None:
+            return
+        faults.log = DM1FaultLog.from_dict(legacy)
+        self._convert_big_endian_spns(port_id, faults.log)
+        await store.async_save(faults.log.as_dict())
+
+    def _convert_big_endian_spns(self, port_id: str, log: DM1FaultLog) -> bool:
+        """Correct SPNs that 0.7.0 decoded big-endian.
+
+        Only the bundled MAN profile ever used big-endian, with DM1 options
+        fixed in that release: on can2, for the MAN source addresses. The
+        decision uses those fixed rules, not today's decoder, so it holds
+        even if the profile fails to load. A 0.7.0 store may also hold
+        entries that 0.6.0 logged; they get the same rule.
+        """
+        if (
+            port_id not in LEGACY_BIG_ENDIAN_PORTS
+            or LEGACY_BIG_ENDIAN_PROFILE not in self.get_port_profile_names(port_id)
+        ):
+            return False
+        decoder = self._can_runtime[port_id][1]
+
+        def describe(source: int, spn: int, fmi: int) -> str:
+            return decoder.get_fault_description(
+                spn, fmi, decoder.get_dm1_custom_fault_spns(port_id, source)
+            )
+
+        return log.convert_big_endian_spns(
+            lambda source: source in LEGACY_BIG_ENDIAN_SOURCES,
+            describe,
+        )
+
+    async def async_save_fault_logs(self) -> None:
+        """Write now every fault log that has changed since its last write.
+
+        Each write replaces the delayed one that is pending. A log that
+        cannot be written is logged and does not stop the others.
+        """
+        for port_id in sorted(self._fault_saves_pending):
+            self._fault_saves_pending.discard(port_id)
+            try:
+                await self._fault_stores[port_id].async_save(
+                    self._port_faults[port_id].log.as_dict()
+                )
+            except Exception:  # noqa: BLE001 - the other logs are still written
+                _LOGGER.exception(
+                    "Could not save the fault log of %s on %s", port_id, self._device_id
+                )
+
+    def _schedule_fault_log_save(self, port_id: str) -> None:
+        """Write a port's log to .storage after a short delay.
+
+        The data is read when the write happens, so it is always the
+        current log.
+        """
+        store = self._fault_stores.get(port_id)
+        if store is None:
+            return
+        self._fault_saves_pending.add(port_id)
+        store.async_delay_save(
+            lambda: self._pending_fault_log(port_id), FAULT_HISTORY_SAVE_DELAY
+        )
+
+    def _pending_fault_log(self, port_id: str) -> dict[str, Any]:
+        self._fault_saves_pending.discard(port_id)
+        return self._port_faults[port_id].log.as_dict()
+
+    def _log_faults(self, dm1_reports: dict[str, list[dict[str, Any]]]) -> None:
+        """Feed a payload's DM1 reports into the fault logs. Never raises."""
+        now = datetime.now(timezone.utc)
+        for port_id, faults in self._port_faults.items():
+            try:
+                changed = faults.observe(dm1_reports.get(port_id, ()), now)
+            except Exception:  # noqa: BLE001 - the log must not stop sensor updates
+                _LOGGER.exception(
+                    "Could not log the faults of %s on %s", port_id, self._device_id
+                )
+                continue
+            if changed:
+                self._schedule_fault_log_save(port_id)
+
     def _record_can_frames(self, payload: dict[str, Any]) -> None:
         """Add a payload's CAN frames to the catalogue. Never raises."""
         try:
@@ -319,9 +473,31 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the DM1 frames decoded on a port in the latest payload.
 
         Each report carries ``source_address`` plus the decoded DM1 fields.
-        Populated regardless of which DM1 signals are selected.
+        Populated regardless of which DM1 signals are selected. The fault
+        log of the port has taken them in already.
         """
         return self._dm1_reports.get(port_id, [])
+
+    @property
+    def fault_ports(self) -> list[str]:
+        """The CAN ports whose faults are logged: those decoded as J1939."""
+        return list(self._port_faults)
+
+    def get_port_faults(self, port_id: str) -> PortFaults | None:
+        """Return a port's fault log and its changes, or None if it has none."""
+        return self._port_faults.get(port_id)
+
+    def get_reported_faults(self, port_id: str) -> ReportedFaults | None:
+        """Return the faults that the ECUs on a port report as active now.
+
+        As of the latest payload, whatever signals are selected. None for a
+        port without a fault log.
+        """
+        runtime = self._can_runtime.get(port_id)
+        if runtime is None or port_id not in self._port_faults:
+            return None
+        protocol, decoder = runtime
+        return protocol.reported_faults(decoder)
 
     def describe_last_frames(self) -> dict[str, dict[str, Any]]:
         """Describe the CAN frames of the latest payload, port by port.
@@ -684,7 +860,12 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._engine_turning[port_id] = False
 
     def _parse_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Parse raw JSON into a flat {signal_key: value} dict."""
+        """Parse raw JSON into a flat {signal_key: value} dict.
+
+        Also takes in what a payload says beside its values: which ports
+        have data, whether an engine is turning, and the DM1 reports,
+        which go into the fault logs.
+        """
         data: dict[str, Any] = {}
         last_frames: dict[str, list[dict[str, Any]]] = {}
         dm1_reports: dict[str, list[dict[str, Any]]] = {}
@@ -740,4 +921,5 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._last_frames = last_frames
         self._dm1_reports = dm1_reports
+        self._log_faults(dm1_reports)
         return data

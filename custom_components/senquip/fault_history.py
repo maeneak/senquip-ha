@@ -12,16 +12,28 @@ from Senquip payloads, so it is logged as one entry per source with
 While a source is in multi-packet mode its individually known faults stay
 active (they cannot be confirmed either way) until a single frame settles them.
 
-Each fault becoming active or clearing is also recorded as a transition, which
-the fault history sensor fires as a Home Assistant event.
+Each fault becoming active or clearing is also recorded as a transition.
+``PortFaults`` keeps a port's log together with what the entities that show it
+have yet to take from it: the coordinator feeds it, and the fault history
+sensor and the fault event entity read it.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime
 from typing import Any, Callable, Iterable, Mapping
 
 MAX_FAULT_LOG_ENTRIES = 25
+
+# What a transition says happened to a fault (its ``status``). Also the event
+# types of the fault event entity
+FAULT_ACTIVE = "active"
+FAULT_CLEARED = "cleared"
+
+# Transitions kept for the entities to take. They take them with every
+# payload, so more than a few are never waiting
+FAULT_TRANSITIONS_KEPT = 50
 
 # Saved log format, informational. 1 (0.6.0-0.7.0, legacy store key): SPNs
 # from the MAN profile's sources were decoded big-endian. 2 (0.8.0): every SPN
@@ -198,7 +210,7 @@ class DM1FaultLog:
                     "last_activated": timestamp,
                     "cleared": None,
                 }
-                self._record_transition(self._entries[key], "active")
+                self._record_transition(self._entries[key], FAULT_ACTIVE)
                 changed = True
                 continue
 
@@ -219,7 +231,7 @@ class DM1FaultLog:
                     entry[field] = value
                     changed = True
             if activated:
-                self._record_transition(entry, "active")
+                self._record_transition(entry, FAULT_ACTIVE)
 
         for key, entry in self._entries.items():
             if key[0] in multi_packet_sources and key[1] != _MULTI_PACKET:
@@ -227,7 +239,7 @@ class DM1FaultLog:
             if entry["active"] and key[0] in reporting_sources and key not in current:
                 entry["active"] = False
                 entry["cleared"] = timestamp
-                self._record_transition(entry, "cleared")
+                self._record_transition(entry, FAULT_CLEARED)
                 changed = True
 
         if changed:
@@ -326,3 +338,44 @@ class DM1FaultLog:
             log._entries[key] = entry
         log._trim()
         return log
+
+
+class PortFaults:
+    """One port's fault log, and what its readers have yet to take from it.
+
+    The coordinator feeds the log with every payload. Several entities show
+    it, so nothing is handed over by removing it: ``revision`` counts the
+    changes to the log, and every transition has a number, one higher than
+    the one before it. A reader remembers the revision it has shown and the
+    number of the last transition it has taken.
+    """
+
+    def __init__(self) -> None:
+        # Replaced by the log read from .storage, before the first payload
+        self.log = DM1FaultLog()
+        self.revision = 0
+        self._transitions: deque[tuple[int, dict[str, Any]]] = deque(
+            maxlen=FAULT_TRANSITIONS_KEPT
+        )
+        self._last_transition = 0
+
+    def observe(self, reports: Iterable[Mapping[str, Any]], now: datetime) -> bool:
+        """Log the DM1 reports of one payload. Returns True if the log changed."""
+        changed = self.log.observe(reports, now)
+        if changed:
+            self.revision += 1
+        for transition in self.log.pop_transitions():
+            self._last_transition += 1
+            self._transitions.append((self._last_transition, transition))
+        return changed
+
+    def transitions_after(self, number: int) -> tuple[int, list[dict[str, Any]]]:
+        """Return the number of the latest transition, and those after ``number``.
+
+        In the order they were observed. Each is a copy that is the reader's own.
+        """
+        return self._last_transition, [
+            dict(transition, lamps=list(transition["lamps"]))
+            for seen, transition in self._transitions
+            if seen > number
+        ]

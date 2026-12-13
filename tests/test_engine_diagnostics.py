@@ -194,18 +194,20 @@ class TestFaultTransitions:
         assert DM1FaultLog.from_dict(log.as_dict()).pop_transitions() == []
 
 
-def _coordinator(profiles=("man_d2862.json",)):
+def _coordinator(profiles=("man_d2862.json",), available=None, port="can2"):
     entry = ConfigEntry(data={
         "device_id": "DEMOSTBD1",
         "device_name": "Starboard Senquip Quad",
         "mqtt_topic": "senquip/quad/stbd/json",
         "selected_signals": ["can.can2.j1939.dm1.active_fault"],
-        "port_configs": {"can2": {
+        "port_configs": {port: {
             "family": "can", "active": True, "protocol": "j1939",
             "profiles": list(profiles),
         }},
     })
-    return SenquipDataCoordinator(MagicMock(), entry, _profiles())
+    return SenquipDataCoordinator(
+        MagicMock(), entry, _profiles() if available is None else available
+    )
 
 
 def _dm1_payload(data):
@@ -288,10 +290,13 @@ class TestFaultEvents:
         assert _fired(coord)[0]["device_id"] is None
 
     def test_pending_payload_at_startup_fires_event(self):
+        """At the first update, not while the sensor is added."""
         coord = _coordinator()
         coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
         sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         asyncio.run(sensor.async_added_to_hass())
+        assert _fired(coord) == []
+        sensor._handle_coordinator_update()
         assert [e["status"] for e in _fired(coord)] == ["active"]
 
 
@@ -326,8 +331,10 @@ LEGACY_KEY = legacy_fault_history_store_key("DEMOSTBD1", "can2")
 
 
 def _load_sensor(coord):
+    """Read the logs as setup does, then the MAN port's sensor at its first update."""
+    asyncio.run(coord.async_load_fault_logs())
     sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
-    asyncio.run(sensor.async_added_to_hass())
+    sensor._handle_coordinator_update()
     return sensor
 
 
@@ -378,9 +385,12 @@ class TestBigEndianLogCorrection:
         """A log in the 0.8.0 store is used as is, whatever its format field says."""
         Store.saved[STORE_KEY] = {"entries": LOG_V070["entries"]}
         Store.saved[LEGACY_KEY] = LOG_V070
-        sensor = _load_sensor(_coordinator())
+        coord = _coordinator()
+        sensor = _load_sensor(coord)
         assert 22407 in [e["spn"] for e in sensor.extra_state_attributes["faults"]]
-        assert sensor._store.save_calls == 0
+        assert Store.saved[STORE_KEY] == {"entries": LOG_V070["entries"]}
+        assert coord._fault_stores["can2"].save_calls == 0
+        assert sensor.state_writes == 0
 
     def test_corrected_only_once(self):
         """Restarting, or downgrading and upgrading again, must not re-correct."""
@@ -396,11 +406,13 @@ class TestBigEndianLogCorrection:
     def test_corrected_even_if_profile_fails_to_load(self):
         """The decision uses the fixed 0.7.0 rules, not today's decoder."""
         Store.saved[LEGACY_KEY] = LOG_V070
-        coord = _coordinator()
-        coord._can_runtime.clear()  # e.g. profile or protocol failed to load
-        sensor = _load_sensor(coord)
+        # The entry names the profile, and its file could not be read
+        sensor = _load_sensor(_coordinator(available={}))
         man = {e["spn"]: e for e in sensor.extra_state_attributes["faults"] if e["source_address"] == 0}
-        assert man[520202]["description"] == "SPN 520202 (FMI 14)"
+        # Corrected, and described without the names that the profile gives
+        assert man[520202]["description"] == (
+            "SPN 520202: Unknown SPN 520202 (FMI 14: Special Instructions)"
+        )
 
     def test_port_without_man_profile_not_converted(self):
         """Only the bundled MAN profile ever decoded big-endian."""
@@ -409,13 +421,23 @@ class TestBigEndianLogCorrection:
         assert 22407 in [e["spn"] for e in sensor.extra_state_attributes["faults"]]
         assert Store.saved[STORE_KEY]["entries"] == sensor.extra_state_attributes["faults"]
 
+    def test_port_other_than_can2_not_converted(self):
+        """0.7.0 read big-endian on can2 only, whatever port has the MAN profile now."""
+        Store.saved[legacy_fault_history_store_key("DEMOSTBD1", "can1")] = LOG_V070
+        coord = _coordinator(port="can1")
+        asyncio.run(coord.async_load_fault_logs())
+        entries = coord.get_port_faults("can1").log.entries
+        assert {e["spn"] for e in entries} == {22407, None, 110}
+        # Taken over all the same, so that the old file is not read again
+        assert Store.saved[fault_history_store_key("DEMOSTBD1", "can1")]["entries"] == entries
+
     def test_startup_event_after_state_written(self):
         coord = _coordinator()
         coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
         sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         writes_at_fire = []
         coord.hass.bus.async_fire.side_effect = lambda *a: writes_at_fire.append(sensor.state_writes)
-        asyncio.run(sensor.async_added_to_hass())
+        sensor._handle_coordinator_update()
         assert writes_at_fire == [1]
 
     def test_corrected_spn_equal_to_another_old_spn(self):

@@ -254,6 +254,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> b
     coordinator = SenquipDataCoordinator(hass, entry, available_profiles)
     await coordinator.async_load_can_catalogue()
     await coordinator.async_load_held_totals()
+    await coordinator.async_load_fault_logs()
     try:
         await coordinator.async_subscribe()
         # Once, and before the platforms: a port sub-device can only link to a
@@ -289,6 +290,9 @@ async def _async_stop_coordinator(coordinator: SenquipDataCoordinator) -> None:
             await coordinator.async_save_held_totals()
         except Exception:  # noqa: BLE001 - nor on the held totals
             _LOGGER.exception("Could not save the held running totals")
+        finally:
+            # Nor those of the fault logs, which log their own failures
+            await coordinator.async_save_fault_logs()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> bool:

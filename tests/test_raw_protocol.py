@@ -36,3 +36,8 @@ def test_raw_protocol_runtime_decode():
         "3FFFCD883927F4FF",
     )
 
+def test_a_raw_protocol_reads_no_fault_reports():
+    """None, not "no faults": nothing says whether the port has a fault."""
+    protocol = get_can_protocol("nmea2000")
+    protocol.decode_runtime([{"id": 0x18FECA00, "data": "C1FF06F0E201FFFF"}], "can1", set(), None)
+    assert protocol.reported_faults(None) is None

@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 import custom_components.senquip as integration
-from custom_components.senquip import binary_sensor, device, sensor
+from custom_components.senquip import binary_sensor, device, event, sensor
 from custom_components.senquip.const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
@@ -141,7 +141,7 @@ class TestDeviceOfASignal:
         assert info.get("via_device_id") == ("device-id-1" if identifier != DEVICE else None)
 
 
-PLATFORM_MODULES = {"sensor": sensor, "binary_sensor": binary_sensor}
+PLATFORM_MODULES = {"sensor": sensor, "binary_sensor": binary_sensor, "event": event}
 
 
 class _Hass:
@@ -165,11 +165,11 @@ class _Hass:
 
     @property
     def entities(self) -> list:
-        return self.added["sensor"] + self.added["binary_sensor"]
+        return self.added["sensor"] + self.added["binary_sensor"] + self.added["event"]
 
 
 def _entry() -> ConfigEntry:
-    """Both CAN ports are J1939 with DM1 selected, so each has a fault history sensor."""
+    """Both CAN ports are J1939, so each has its fault entities."""
     ports = build_default_port_configs({"internal": True, "can1": True, "can2": True})
     return ConfigEntry(
         data={
@@ -258,7 +258,11 @@ class TestRegisteringTheSenquip:
 
         assert caplog.text.count("Could not register the Senquip") == 1
         assert entry.runtime_data.base_device_registry_id is None
-        assert (len(hass.added["sensor"]), len(hass.added["binary_sensor"])) == (7, 5)
+        assert {name: len(added) for name, added in hass.added.items()} == {
+            "sensor": 7,
+            "binary_sensor": 7,
+            "event": 2,
+        }
         for entity in hass.entities:
             assert _field(entity._attr_device_info, "via_device_id") is None
             assert _field(entity._attr_device_info, "via_device") is None
@@ -278,13 +282,16 @@ def _integration_classes() -> set[type]:
 
 
 class TestPlatformEntities:
-    @pytest.mark.parametrize("platform, count", [("sensor", 7), ("binary_sensor", 5)])
+    @pytest.mark.parametrize(
+        "platform, count", [("sensor", 7), ("binary_sensor", 7), ("event", 2)]
+    )
     def test_no_entity_passes_the_deprecated_link(self, with_via_device_id, platform, count):
         """Each one links to the registered Senquip by its registry ID.
 
         `via_device` on any of them is refused by Home Assistant once the
-        platform has waited, which the first fault history sensor does when
-        it reads its log.
+        platform has waited, which the first fault history sensor did when
+        it read its log (the coordinator reads the logs now, before the
+        platforms are loaded).
         """
         entities = _set_up().added[platform]
         assert len(entities) == count
@@ -299,7 +306,7 @@ class TestPlatformEntities:
     def test_no_entity_is_polled(self):
         """Every entity gets its data from the coordinator."""
         entities = _set_up().entities
-        assert len(entities) == 12
+        assert len(entities) == 16
         assert [entity for entity in entities if entity.should_poll] == []
 
     def test_a_class_with_add_or_remove_hooks_takes_a_new_entity_id_in_place(self):
@@ -309,6 +316,8 @@ class TestPlatformEntities:
         again when its entity ID is changed, unless that class or a subclass
         of it defines ``async_entity_id_changed``. Checked for every class in
         the integration, not only for those that a test happens to create.
+        No class has such a hook since 0.19.0: the fault history sensor had
+        both until the coordinator took over its log.
         """
         hooks = (
             "async_prepare_to_add_to_hass",
@@ -323,15 +332,14 @@ class TestPlatformEntities:
             # Not issubclass: some of the classes are typing protocols
             if not any(other is not cls and cls in other.__mro__ for other in classes)
         ]
-        with_hooks = set()
         for leaf in leaves:
             own = [cls for cls in leaf.__mro__ if cls in classes]
             opted_in = [cls for cls in own if "async_entity_id_changed" in cls.__dict__]
             for cls in own:
                 if any(hook in cls.__dict__ for hook in hooks):
-                    with_hooks.add(cls)
                     assert any(cls in owner.__mro__ for owner in opted_in), cls.__name__
-        assert SenquipDM1FaultHistorySensor in with_hooks
+        # The entity classes are among those that were checked
+        assert SenquipDM1FaultHistorySensor in leaves
 
     def test_both_fault_history_sensors_are_linked(self, with_via_device_id):
         histories = [

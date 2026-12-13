@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import custom_components.senquip as integration
-from custom_components.senquip import binary_sensor, device, sensor
+from custom_components.senquip import binary_sensor, device, event, sensor
 from custom_components.senquip.config_flow import (
     SenquipConfigFlow,
     SenquipOptionsFlow,
@@ -198,7 +198,7 @@ class _Hass:
         return func(*args)
 
     async def _forward(self, entry, platforms) -> None:
-        modules = {"sensor": sensor, "binary_sensor": binary_sensor}
+        modules = {"sensor": sensor, "binary_sensor": binary_sensor, "event": event}
         for name in platforms:
             await modules[name].async_setup_entry(self, entry, self.entities.extend)
 
@@ -244,7 +244,7 @@ def test_a_fault_event_names_the_port(_platforms):
     hass.bus = MagicMock()
     entry = _entry(can2="Main engine")
     assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
-    [history] = [e for e in hass.entities if isinstance(e, SenquipDM1FaultHistorySensor)]
+    [_, history] = [e for e in hass.entities if isinstance(e, SenquipDM1FaultHistorySensor)]
     coordinator = entry.runtime_data
 
     coordinator._parse_payload(

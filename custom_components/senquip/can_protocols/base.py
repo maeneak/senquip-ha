@@ -38,6 +38,15 @@ class PortDecode(NamedTuple):
     has_valid_data: bool
 
 
+class ReportedFaults(NamedTuple):
+    """The faults that the ECUs on a port report as active now."""
+
+    # How many, over every ECU that is reporting
+    count: int
+    # What they are, in the words of the active fault sensor
+    description: str
+
+
 def is_all_ff_sample(sample: Any) -> bool:
     """Whether a raw frame sample (hex, maybe ending in "...") is all 0xFF.
 
@@ -118,5 +127,13 @@ class CANProtocol(Protocol):
         """Engine speed in rpm from a payload's frames.
 
         Returns None when the frames carry none, or the protocol cannot tell.
+        """
+
+    def reported_faults(self, decoder: Any) -> ReportedFaults | None:
+        """The faults that the port's ECUs report as active now.
+
+        Read from what the decoder carries between payloads, so it is as of
+        the latest ``decode_runtime``, whatever signals are selected. None
+        from a protocol that reads no fault reports.
         """
 

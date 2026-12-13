@@ -60,6 +60,7 @@ class SensorEntity:
 class BinarySensorDeviceClass(enum.StrEnum):
     CONNECTIVITY = "connectivity"
     RUNNING = "running"
+    PROBLEM = "problem"
     BATTERY = "battery"
     MOTION = "motion"
 
@@ -75,6 +76,31 @@ class BinarySensorEntity:
     @property
     def is_on(self) -> bool | None:
         return None
+
+
+# ---------------------------------------------------------------------------
+# homeassistant.components.event
+# ---------------------------------------------------------------------------
+
+class EventEntity:
+    """Stub event entity. ``events`` lists what was triggered: (type, attributes).
+
+    As in Home Assistant, an event of a type that the entity does not
+    list is refused.
+    """
+
+    _attr_has_entity_name: bool = False
+    _attr_unique_id: str | None = None
+    _attr_name: str | None = None
+    _attr_device_class: Any = None
+    _attr_entity_category: Any = None
+    _attr_device_info: Any = None
+    _attr_event_types: list[str]
+
+    def _trigger_event(self, event_type, event_attributes=None):
+        if event_type not in self._attr_event_types:
+            raise ValueError(f"Invalid event type {event_type}")
+        self.__dict__.setdefault("events", []).append((event_type, event_attributes))
 
 
 # ---------------------------------------------------------------------------

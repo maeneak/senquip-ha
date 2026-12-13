@@ -47,6 +47,8 @@ async def test_every_kind_of_entity_has_its_name(hass: HomeAssistant, mqtt, capl
     assert shown("can.can2.j1939.spn190") == "Engine Speed"
     # Named by a translation key
     assert shown("internal.main.vin") == "Input Voltage"
+    assert shown("can2_fault", "binary_sensor") == "Fault"
+    assert shown("can2_fault_event", "event") == "Fault Event"
     assert shown("event.main.last") == "Last Event"
     assert shown("can.can2.j1939.dm1.active_fault") == "DM1 Active Fault"
     assert shown("can.can2.j1939.dm53.active_fault") == "Service-Only Fault"
@@ -71,12 +73,16 @@ async def test_the_icons_come_from_the_icons_file(hass: HomeAssistant, mqtt) -> 
     assert icons["j1939_raw_pgn"] == {"default": "mdi:numeric"}
     registry = er.async_get(hass)
     entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-    # Eight signals, a fault history for each CAN port, and five binary sensors
-    assert len(entities) == 15
+    # Eight signals, five binary sensors and, for each CAN port, a fault
+    # history, a fault sensor and a fault event entity
+    assert len(entities) == 19
     keyed = {entity.unique_id: entity.translation_key for entity in entities if entity.translation_key}
     assert keyed[f"{DEVICE}_can.can2.j1939.dm1.fault_history"] == "dm1_fault_history"
     assert keyed[f"{DEVICE}_can.can1.j1939.raw.65300"] == "j1939_raw_pgn"
     assert keyed[f"{DEVICE}_internal.main.vin"] == "internal_vin"
+    assert keyed[f"{DEVICE}_can2_fault"] == keyed[f"{DEVICE}_can2_fault_event"] == "fault"
+    all_icons = (await async_get_icons(hass, "entity", [DOMAIN]))[DOMAIN]
+    assert all_icons["event"] == {"fault": {"default": "mdi:alert-decagram-outline"}}
     # Every icon in use belongs to a key that an entity has, and no entity
     # sets an icon of its own, which would be shown in place of the file's
     assert set(keyed.values()) & set(icons) == {

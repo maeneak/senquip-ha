@@ -223,6 +223,24 @@
         }
     },
     "entity": {
+        "binary_sensor": {
+            "fault": {
+                "name": "Fault"
+            }
+        },
+        "event": {
+            "fault": {
+                "name": "Fault Event",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "active": "Fault active",
+                            "cleared": "Fault cleared"
+                        }
+                    }
+                }
+            }
+        },
         "sensor": {
             "dm1_active_fault": {
                 "name": "DM1 Active Fault"

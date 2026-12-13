@@ -69,6 +69,10 @@ _ha_binary_sensor = ModuleType("homeassistant.components.binary_sensor")
 _ha_binary_sensor.BinarySensorDeviceClass = ha_stubs.BinarySensorDeviceClass
 _ha_binary_sensor.BinarySensorEntity = ha_stubs.BinarySensorEntity
 
+# homeassistant.components.event
+_ha_event = ModuleType("homeassistant.components.event")
+_ha_event.EventEntity = ha_stubs.EventEntity
+
 # homeassistant.config_entries
 _ha_config_entries = ModuleType("homeassistant.config_entries")
 _ha_config_entries.ConfigEntry = ha_stubs.ConfigEntry
@@ -148,6 +152,7 @@ sys.modules.update({
     "homeassistant.components.mqtt.models": _ha_mqtt_models,
     "homeassistant.components.sensor": _ha_sensor,
     "homeassistant.components.binary_sensor": _ha_binary_sensor,
+    "homeassistant.components.event": _ha_event,
     "homeassistant.config_entries": _ha_config_entries,
     "homeassistant.data_entry_flow": _ha_flow,
     "homeassistant.exceptions": _ha_exceptions,
