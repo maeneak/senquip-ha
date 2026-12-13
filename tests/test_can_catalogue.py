@@ -362,7 +362,7 @@ class TestOptionsFlowWithHistory:
         _with_history(flow, _catalogue({"can2": [idle, ET1]}, THREE_DAYS_AGO))
         form = _submit_ports(flow, _ports_form(flow, PAYLOAD_CAN2_ON))
         _, labels = _schema_defaults_and_options(form)
-        assert labels["can.can2.j1939.spn190"].endswith("(1486.0 rpm)")
+        assert labels["can.can2.j1939.spn190"].endswith("(1486 rpm)")
         assert "last seen" in labels["can.can2.j1939.spn110"]
 
     def test_profile_change_decodes_recorded_frames_again(self):

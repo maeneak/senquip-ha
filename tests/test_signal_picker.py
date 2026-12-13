@@ -221,8 +221,8 @@ def test_a_protocol_that_decodes_nothing_lists_frames(protocol_id):
 
 def test_a_label_is_the_name_and_the_sample_without_the_port():
     labels = offered(_setup_form())
-    assert labels["can.can1.j1939.spn190"] == "Engine Speed (1486.0 rpm)"
-    assert labels["internal.main.vin"] == "Input Voltage (28.2 V)"
+    assert labels["can.can1.j1939.spn190"] == "Engine Speed (1486 rpm)"
+    assert labels["internal.main.vin"] == "Input Voltage (28.20 V)"
     assert labels["event.main.last"] == "Last Event (Device started)"
     assert labels["can.can1.j1939.spn175"] == "Engine Oil Temperature 1 (not available)"
     assert not [label for label in labels.values() if label.startswith(("CAN", "Internal:", "Events:"))]
@@ -236,6 +236,47 @@ def test_only_a_can_signal_without_a_value_is_called_not_available():
     assert _signal_label(signal, "last seen 3 days ago") == "Oil (not available, last seen 3 days ago)"
     assert _signal_label(replace(signal, key="internal.main.cp7")) == "Oil"
     assert _signal_label(replace(signal, key="event.main.last")) == "Oil"
+
+
+def test_a_value_is_listed_as_its_entity_shows_it():
+    """With the unit and the decimals of the entity, not of the J1939 tables."""
+    labels = offered(_setup_form())
+
+    # The tables write "deg C", and a decoded speed has three decimals
+    assert labels["can.can1.j1939.spn110"] == "Engine Coolant Temperature (83 °C)"
+    assert labels["can.can1.j1939.spn190"] == "Engine Speed (1486 rpm)"
+    assert not [label for label in labels.values() if "deg C" in label]
+    # The entity of the year has no unit, so the tables' "year" is not shown
+    assert labels["can.can1.j1939.spn964"] == "Year (2026)"
+    # The Senquip's own values have the decimals of their entities too
+    assert labels["internal.main.vin"] == "Input Voltage (28.20 V)"
+    # A value the integration has no description for is listed as received
+    assert labels["internal.main.cp7"] == "Cp7 (0.4)"
+
+
+@pytest.mark.parametrize(
+    ("sample", "precision", "shown"),
+    [
+        (1500.375, 0, "1500"),
+        (36.9375, 1, "36.9"),
+        (87, 1, "87.0"),
+        (0.0938, 2, "0.09"),
+        (1500.375, None, "1500.375"),
+        # Only a number: a state, and a switch, are listed as received
+        ("Running", 1, "Running"),
+        (True, 1, "True"),
+    ],
+)
+def test_a_number_is_written_with_the_decimals_of_its_entity(sample, precision, shown):
+    signal = DiscoveredSignal(
+        key="can.can1.j1939.spn190",
+        name="Speed",
+        sample_value=sample,
+        unit=None,
+        default_selected=True,
+        precision=precision,
+    )
+    assert _signal_label(signal) == f"Speed ({shown})"
 
 
 def test_a_senquip_that_has_logged_no_event_lists_the_event_by_its_name():
@@ -296,7 +337,7 @@ def test_setup_ticks_the_recommended_signals_only():
     # Sent with a value, but the clock and the detail of the control are not
     clock = {f"can.can1.j1939.spn{spn}" for spn in (959, 960, 961, 962, 963, 964)}
     assert clock <= set(offered(form)) and not clock & on
-    assert offered(form)["can.can1.j1939.spn964"] == "Year (2026 year)"
+    assert offered(form)["can.can1.j1939.spn964"] == "Year (2026)"
     assert "can.can1.j1939.spn512" not in on and "can.can1.j1939.spn899" not in on
     # Not available now
     assert "can.can1.j1939.spn175" not in on

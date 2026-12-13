@@ -139,7 +139,7 @@ async def test_the_form_is_served_as_sections_of_lists(hass: HomeAssistant, mqtt
             assert set(field["default"]) <= {option["value"] for option in select["options"]}
     speed = [option for option in by_section["can1"]["measurements"]["selector"]["select"]["options"]
              if option["value"] == "can.can1.j1939.spn190"]
-    assert speed == [{"value": "can.can1.j1939.spn190", "label": "Engine Speed (1499.5 rpm)"}]
+    assert speed == [{"value": "can.can1.j1939.spn190", "label": "Engine Speed (1500 rpm)"}]
     # The headings of the ports are filled in from what the flow gives
     assert result["description_placeholders"]["can1_name"] == "Generator (CAN 1)"
     assert result["description_placeholders"]["can2_name"] == "CAN 2"

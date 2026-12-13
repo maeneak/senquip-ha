@@ -117,6 +117,8 @@ class DiscoveredSignal:
     default_selected: bool
     # For a CAN signal, which of its port's lists it is in (SIGNAL_KIND_*)
     kind: str = ""
+    # The decimals its entity suggests showing (None: the value as received)
+    precision: int | None = None
 
 
 @dataclass
@@ -217,17 +219,24 @@ def _classify_payload(
             for err_msg in profile_errors:
                 _LOGGER.warning("Port %s: %s", key, err_msg)
             signals = protocol.discover_signals(can_frames(value), key, decoder)
-            discovered[key.upper()] = [
-                DiscoveredSignal(
-                    key=signal.key,
-                    name=signal.name,
-                    sample_value=signal.sample_value,
-                    unit=signal.unit,
-                    default_selected=signal.default_selected,
-                    kind=protocol.signal_kind(signal.key, decoder),
+            port_signals: list[DiscoveredSignal] = []
+            for signal in signals:
+                # Listed with the unit and the decimals of the signal's entity:
+                # the J1939 tables write "deg C", and a decoded value has every
+                # decimal of its scale
+                signal_meta = protocol.resolve_signal_meta(signal.key, decoder)
+                port_signals.append(
+                    DiscoveredSignal(
+                        key=signal.key,
+                        name=signal.name,
+                        sample_value=signal.sample_value,
+                        unit=signal_meta.unit,
+                        default_selected=signal.default_selected,
+                        kind=protocol.signal_kind(signal.key, decoder),
+                        precision=signal_meta.suggested_display_precision,
+                    )
                 )
-                for signal in signals
-            ]
+            discovered[key.upper()] = port_signals
             active_can_ports.add(key)
             continue
 
@@ -259,6 +268,7 @@ def _classify_payload(
                     sample_value=value,
                     unit=unit,
                     default_selected=key not in INTERNAL_NOT_RECOMMENDED,
+                    precision=meta.suggested_display_precision if meta else None,
                 )
             )
 
@@ -422,11 +432,20 @@ def _port_headings(port_configs: dict[str, PortConfig]) -> dict[str, str]:
 
 
 def _signal_label(signal: DiscoveredSignal, seen: str | None = None) -> str:
-    """Option label: name, then the sample and, for recorded frames, when seen."""
+    """Option label: name, then the sample and, for recorded frames, when seen.
+
+    A number is written with the decimals that the signal's entity suggests.
+    """
     sample = signal.sample_value
     if sample == "":
         # A Senquip that has logged no event yet
         sample = None
+    if (
+        signal.precision is not None
+        and isinstance(sample, (int, float))
+        and not isinstance(sample, bool)
+    ):
+        sample = f"{sample:.{signal.precision}f}"
     detail: str | None = None
     if sample is not None and signal.unit:
         detail = f"{sample} {signal.unit}"
