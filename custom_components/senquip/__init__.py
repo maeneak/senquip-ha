@@ -25,6 +25,7 @@ from .const import (
     DOMAIN,
     HELD_TOTALS_STORE_VERSION,
     PLATFORMS,
+    PLATFORMS_SET_UP_LAST,
     deserialize_port_configs,
     held_totals_store_key,
 )
@@ -263,7 +264,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> b
         # A port that is switched off has no entity to rename its device
         async_refresh_port_device_names(hass, entry)
         entry.runtime_data = coordinator
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        # The coordinator updates its entities in the order they were added.
+        # With the event entities added last, a fault is an event when the
+        # sensors already show the payload that it came in
+        await hass.config_entries.async_forward_entry_setups(
+            entry, [name for name in PLATFORMS if name not in PLATFORMS_SET_UP_LAST]
+        )
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS_SET_UP_LAST)
+        # Only now: a fault that is logged with no entity to tell of it would
+        # never be an event
+        coordinator.async_start_fault_logging()
     except BaseException:
         # Home Assistant does not unload an entry that failed to set up, so
         # nothing else would stop this coordinator or take it off the entry
@@ -299,9 +309,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: SenquipConfigEntry) -> 
     """Unload a Senquip config entry."""
     # Stop the coordinator only once the platforms are gone: an entry whose
     # unload failed stays loaded and still needs its data
+    coordinator = entry.runtime_data
+    # While the entities go, a payload changes no fault log: there would be
+    # no event for the change, and the coordinator that follows would not
+    # see one
+    coordinator.async_stop_fault_logging()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        await _async_stop_coordinator(entry.runtime_data)
+        await _async_stop_coordinator(coordinator)
+    else:
+        coordinator.async_start_fault_logging()
 
     return unload_ok
 

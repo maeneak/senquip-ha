@@ -300,9 +300,14 @@ class DataUpdateCoordinator:
         self.hass = hass
         self.data = None
         self.name = name
+        # How often the entities were told of an update without new data
+        self.listener_updates = 0
 
     def async_set_updated_data(self, data):
         self.data = data
+
+    def async_update_listeners(self):
+        self.listener_updates += 1
 
     def __class_getitem__(cls, item):
         return cls

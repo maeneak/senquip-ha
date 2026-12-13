@@ -57,7 +57,7 @@ What changed in each version, and what to check when updating, is in the [releas
 Every J1939 port has three entities for the faults that its ECUs report in DM1. They are there whatever signals are selected on the port.
 
 - **`Fault`**, a binary sensor of the problem class, is on while an ECU on the port reports an active fault. Its attributes say how many (`active_faults`) and which (`description`, worded as the `DM1 Active Fault` sensor). It shows what is reported now: it is off when no ECU reports a fault and when none sends DM1 at all, and unavailable while the port has no data. A fault that was active when the engine was switched off is not shown again until an ECU reports it. Service-only faults (DM53) do not turn it on
-- **`Fault Event`**, an event entity, has an event each time a fault becomes active or clears. The event type is `active` or `cleared` and the attributes describe the fault (table below). A fault that stays active is no further event, and a change of lamps or description on an active fault is none either
+- **`Fault Event`**, an event entity, has an event each time a fault becomes active or clears. The event type is `active` or `cleared` and the attributes describe the fault (table below). A fault that stays active is no further event, and a change of lamps or description on an active fault is none either. When an event is made, the sensors already show the values of the message it came in, so an automation can read them
 - **`DM1 Fault History`**, a sensor, is the log that the events come from. Its state is the number of logged faults, and its `faults` attribute lists them
 
 The log keeps a fault active until its ECU reports it gone. After an engine was switched off with a fault active, `DM1 Fault History` therefore still counts it under `active_faults` while `Fault` is unavailable. The fault is logged as cleared, with an event, when that ECU next sends a DM1 message without it.
@@ -91,11 +91,11 @@ actions:
 
 To act for as long as a fault lasts, trigger on the `Fault` sensor turning on or off instead.
 
-A fault that is in the first payload after a restart of Home Assistant or a reload, before the entities are in place, is logged and shown at once, and is an event at the next payload.
+A message that arrives while the integration is starting or being reloaded is logged as soon as the entities are in place, and a fault in it is an event then.
 
 ### The `senquip_dm1_fault` event
 
-The `DM1 Fault History` sensor also fires `senquip_dm1_fault` on the event bus each time a fault becomes active or clears, and not while that sensor is disabled. The event is kept for automations made before the `Fault Event` entity existed and will be removed in a later version: change them to the entity.
+The `DM1 Fault History` sensor also fires `senquip_dm1_fault` on the event bus each time a fault becomes active or clears, and not while that sensor is disabled. The event is deprecated in favour of the `Fault Event` entity and will be removed in a later version.
 
 Its data is that of the table above, with `status` in place of `event_type`, and:
 

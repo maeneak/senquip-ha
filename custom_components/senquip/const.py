@@ -24,6 +24,9 @@ from homeassistant.const import (
 
 DOMAIN = "senquip"
 PLATFORMS = ["sensor", "binary_sensor", "event"]
+# Set up after the others, so that their entities are updated first: an
+# automation that a fault event triggers reads the sensors at once
+PLATFORMS_SET_UP_LAST = ["event"]
 
 # Config entry schema version. Minor 2 (0.11.1): signals from the built-in
 # VEP1 table renumbered to the J1939-71 layout (see migrations.py)

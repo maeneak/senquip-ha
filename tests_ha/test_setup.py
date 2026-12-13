@@ -145,13 +145,21 @@ async def test_a_log_saved_by_0_7_0_is_taken_over_and_corrected(
     assert fault["description"] == (
         "SPN 520202: Engine Start Prevented (FMI 14: Special Instructions)"
     )
-    # Saved under the current key at once, and the old file is left
+    # Saved under the current key at once. The old file is left for this run
     storage = tmp_path / ".storage"
     saved = json.loads((storage / fault_history_store_key(DEVICE, "can2")).read_text())
     assert [e["spn"] for e in saved["data"]["entries"]] == [520202]
     assert (storage / legacy_fault_history_store_key(DEVICE, "can2")).exists()
     # A correction is no fault that became active
     assert state_of(hass, "can2_fault_event", "event").state == "unknown"
+
+    # The next start finds the port's own file, and deletes the old one: it
+    # would be taken over again if the new file were ever lost
+    assert await hass.config_entries.async_reload(entry.entry_id) is True
+    await hass.async_block_till_done()
+    assert not (storage / legacy_fault_history_store_key(DEVICE, "can2")).exists()
+    [fault] = state_of(hass, "can.can2.j1939.dm1.fault_history").attributes["faults"]
+    assert (fault["spn"], fault["count"]) == (520202, 2)
     assert errors(caplog) == []
 
 

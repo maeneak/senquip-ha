@@ -241,7 +241,8 @@ class TestRegisteringTheSenquip:
         hass.config_entries.async_forward_entry_setups = look_then_forward
         _set_up(hass)
 
-        [(devices, registry_id)] = seen
+        # The event platform is set up after the others
+        (devices, registry_id), _ = seen
         assert list(devices) == [registry_id]
         assert devices[registry_id].identifiers == {(DOMAIN, DEVICE)}
         assert list(DEVICE_REGISTRY.devices) == [registry_id]

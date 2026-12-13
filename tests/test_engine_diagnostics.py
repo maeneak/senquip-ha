@@ -194,7 +194,8 @@ class TestFaultTransitions:
         assert DM1FaultLog.from_dict(log.as_dict()).pop_transitions() == []
 
 
-def _coordinator(profiles=("man_d2862.json",), available=None, port="can2"):
+def _coordinator(profiles=("man_d2862.json",), available=None, port="can2", logging=True):
+    """A coordinator that feeds its fault logs, as it does once the platforms are set up."""
     entry = ConfigEntry(data={
         "device_id": "DEMOSTBD1",
         "device_name": "Starboard Senquip Quad",
@@ -205,9 +206,12 @@ def _coordinator(profiles=("man_d2862.json",), available=None, port="can2"):
             "profiles": list(profiles),
         }},
     })
-    return SenquipDataCoordinator(
+    coordinator = SenquipDataCoordinator(
         MagicMock(), entry, _profiles() if available is None else available
     )
+    if logging:
+        coordinator.async_start_fault_logging()
+    return coordinator
 
 
 def _dm1_payload(data):
@@ -290,12 +294,14 @@ class TestFaultEvents:
         assert _fired(coord)[0]["device_id"] is None
 
     def test_pending_payload_at_startup_fires_event(self):
-        """At the first update, not while the sensor is added."""
-        coord = _coordinator()
+        """When the logs are fed, with the entities in place: not while the sensor is added."""
+        coord = _coordinator(logging=False)
         coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
         sensor = SenquipDM1FaultHistorySensor(coord, "can2", "DEMOSTBD1", "Starboard Senquip Quad")
         asyncio.run(sensor.async_added_to_hass())
+        sensor._handle_coordinator_update()
         assert _fired(coord) == []
+        coord.async_start_fault_logging()
         sensor._handle_coordinator_update()
         assert [e["status"] for e in _fired(coord)] == ["active"]
 
@@ -402,6 +408,83 @@ class TestBigEndianLogCorrection:
         spns = {e["spn"] for e in sensor.extra_state_attributes["faults"]}
         assert 520202 in spns
         assert 131582 not in spns  # 520202 corrected a second time
+
+    def test_the_0_7_0_file_is_deleted_at_the_start_after_the_takeover(self):
+        """Left in place it would be taken over again if the port's own file were
+        ever lost, with faults long gone that it still has as active."""
+        Store.saved[LEGACY_KEY] = LOG_V070
+        coord = _coordinator()
+        _load_sensor(coord)
+        # Not in the run that takes it over: a write that fails is not seen
+        assert LEGACY_KEY in Store.saved
+        # ...which is why that run writes the log once more when it stops
+        del Store.saved[STORE_KEY]
+        asyncio.run(coord.async_save_fault_logs())
+        taken_over = Store.saved[STORE_KEY]
+
+        _load_sensor(_coordinator())
+        assert LEGACY_KEY not in Store.saved
+        assert Store.saved[STORE_KEY] == taken_over
+
+        # The port's own file is lost: nothing old comes back
+        del Store.saved[STORE_KEY]
+        sensor = _load_sensor(_coordinator())
+        assert sensor.extra_state_attributes["faults"] == []
+
+    def test_a_0_7_0_file_that_cannot_be_deleted_is_only_a_warning(self, caplog, monkeypatch):
+        Store.saved[STORE_KEY] = {"entries": LOG_V070["entries"]}
+        Store.saved[LEGACY_KEY] = LOG_V070
+        removed = Store.async_remove
+
+        async def refuse(self):
+            if self.key == LEGACY_KEY:
+                raise PermissionError("read-only")
+            await removed(self)
+
+        monkeypatch.setattr(Store, "async_remove", refuse)
+        coord = _coordinator()
+        sensor = _load_sensor(coord)
+        assert len(sensor.extra_state_attributes["faults"]) == 3
+        assert "can2" in coord._fault_stores  # still saved
+        assert "Could not delete the fault log that 0.7.0 saved for can2 on DEMOSTBD1" in caplog.text
+
+    def test_a_log_that_cannot_be_read_is_not_replaced_by_the_0_7_0_log(self, monkeypatch):
+        Store.saved[STORE_KEY] = {"entries": ["what is on disk"]}
+        Store.saved[LEGACY_KEY] = LOG_V070
+        loaded = Store.async_load
+
+        async def refuse(self):
+            if self.key == STORE_KEY:
+                raise OSError("cannot read")
+            return await loaded(self)
+
+        monkeypatch.setattr(Store, "async_load", refuse)
+        sensor = _load_sensor(_coordinator())
+        assert sensor.extra_state_attributes["faults"] == []
+        assert Store.saved[STORE_KEY] == {"entries": ["what is on disk"]}
+        assert Store.saved[LEGACY_KEY] == LOG_V070
+
+    def test_a_0_7_0_file_that_cannot_be_read_costs_the_old_history_only(self, caplog, monkeypatch):
+        """The port keeps a log of its own, and it is saved."""
+        Store.saved[LEGACY_KEY] = LOG_V070
+        loaded = Store.async_load
+
+        async def refuse(self):
+            if self.key == LEGACY_KEY:
+                raise OSError("cannot read")
+            return await loaded(self)
+
+        monkeypatch.setattr(Store, "async_load", refuse)
+        coord = _coordinator()
+        sensor = _load_sensor(coord)
+        assert sensor.extra_state_attributes["faults"] == []
+        assert "Could not take over the fault log that 0.7.0 saved for can2 on DEMOSTBD1" in caplog.text
+        assert "Could not read the fault log" not in caplog.text
+
+        coord._parse_payload(_dm1_payload("D0FF0AF0EE01FFFF"))
+        coord._fault_stores["can2"].flush()
+        assert len(Store.saved[STORE_KEY]["entries"]) == 1
+        assert Store.saved[LEGACY_KEY] == LOG_V070
 
     def test_corrected_even_if_profile_fails_to_load(self):
         """The decision uses the fixed 0.7.0 rules, not today's decoder."""

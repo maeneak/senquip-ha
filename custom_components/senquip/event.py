@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -15,6 +16,8 @@ from .const import CONF_DEVICE_ID, CONF_DEVICE_NAME
 from .device import port_device_info, port_names
 from .entity import SenquipEntity
 from .fault_history import FAULT_ACTIVE, FAULT_CLEARED, PortFaults
+
+_LOGGER = logging.getLogger(__name__)
 
 # The coordinator pushes every event, so there are no updates to limit
 PARALLEL_UPDATES = 0
@@ -58,8 +61,13 @@ class SenquipFaultEvent(SenquipEntity, EventEntity):
     coordinator keeps (``PortFaults``). They are made when the coordinator
     has an update, never while the entity is being added: Home Assistant
     drops a state that is written then, and a trigger takes an event as a
-    change from one state to the next. A fault that was logged before the
-    entity listened is therefore an event at the next payload.
+    change from one state to the next. The coordinator feeds the logs only
+    once the entities are added, and updates them for what a payload
+    before that reported.
+
+    The event platform is set up after the others, so this entity is
+    updated after the sensors of the same payload: an automation that an
+    event triggers reads them at once.
     """
 
     # Its name and its event types are in translations/, its icon in icons.json
@@ -103,6 +111,11 @@ class SenquipFaultEvent(SenquipEntity, EventEntity):
                 for key, value in transition.items()
                 if key not in _NOT_EVENT_ATTRIBUTES
             }
-            self._trigger_event(transition["status"], attributes)
-            # One state for each event: a state is what an automation triggers on
-            self.async_write_ha_state()
+            try:
+                self._trigger_event(transition["status"], attributes)
+                # One state for each event: a state is what an automation triggers on
+                self.async_write_ha_state()
+            except Exception:  # noqa: BLE001 - the other events are still made
+                _LOGGER.exception(
+                    "Could not make an event of a fault on %s", self.entity_id
+                )

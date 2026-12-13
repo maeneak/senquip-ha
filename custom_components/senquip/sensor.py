@@ -243,8 +243,8 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
 
     Both are done when the coordinator has an update, never while the
     entity is being added: Home Assistant drops a state that is written
-    then, and the state is to be there before the event. What was logged
-    before the entity listened is told at the next payload.
+    then, and the state is to be there before the event. The coordinator
+    feeds the logs only once the entities are added.
     """
 
     # Its name is in translations/, its icon in icons.json
@@ -301,17 +301,22 @@ class SenquipDM1FaultHistorySensor(SenquipEntity, SensorEntity):
             if device is not None:
                 device_name = device.name_by_user or device.name or device_name
         for transition in transitions:
-            self.coordinator.hass.bus.async_fire(
-                EVENT_DM1_FAULT,
-                {
-                    **transition,
-                    "device_id": ha_device_id,
-                    "device_name": device_name,
-                    "senquip_id": self._device_id,
-                    "port": self._port_id,
-                    "entity_id": getattr(self, "entity_id", None),
-                },
-            )
+            try:
+                self.coordinator.hass.bus.async_fire(
+                    EVENT_DM1_FAULT,
+                    {
+                        **transition,
+                        "device_id": ha_device_id,
+                        "device_name": device_name,
+                        "senquip_id": self._device_id,
+                        "port": self._port_id,
+                        "entity_id": getattr(self, "entity_id", None),
+                    },
+                )
+            except Exception:  # noqa: BLE001 - the other events are still fired
+                _LOGGER.exception(
+                    "Could not fire %s for a fault on %s", EVENT_DM1_FAULT, self._port_id
+                )
 
     @property
     def available(self) -> bool:

@@ -169,8 +169,11 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             held_totals_store_key(self._device_id),
             atomic_writes=True,
         )
-        # Whether a held total has changed since the last write
+        # Whether a delayed save of the held totals is waiting
         self._held_totals_save_pending = False
+        # Whether a held total has changed since the totals were read, or
+        # since async_save_held_totals last wrote them
+        self._held_totals_changed = False
 
         # The faults of every port that is decoded as J1939: a log of its
         # ECUs' DM1 reports, kept in .storage, which the port's fault
@@ -179,8 +182,14 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Where each log is saved. A port whose file could not be read has
         # none, and is not saved
         self._fault_stores: dict[str, Store] = {}
-        # Ports whose log has changed since the last write
-        self._fault_saves_pending: set[str] = set()
+        # Ports whose log has changed since it was read, or since
+        # async_save_fault_logs last wrote it
+        self._fault_logs_changed: set[str] = set()
+        # Ports with a delayed save that is waiting
+        self._fault_saves_scheduled: set[str] = set()
+        # Whether payloads are fed into the fault logs: only while the
+        # entities are there to tell of a change
+        self._fault_logging = False
         for port, (protocol, _decoder) in self._can_runtime.items():
             if protocol.protocol_id != CAN_PROTOCOL_J1939:
                 continue
@@ -258,19 +267,24 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._schedule_held_totals_save()
 
     async def async_save_held_totals(self) -> None:
-        """Write the held totals now, if any has changed since the last write.
+        """Write the held totals now, if any has changed since they were read.
 
-        The write replaces the delayed one that is pending. Home Assistant
-        logs a write that fails and does not raise, so a failure cannot be
-        seen here: the file then stays as old as the last write, as it does
-        after a power cut.
+        Also when the delayed save has written them already: that write may
+        still be under way, and the store takes its writes in turn, so this
+        one returns when nothing is left to land later. It replaces a
+        delayed save that is waiting. Home Assistant logs a write that
+        fails and does not raise, so a failure cannot be seen here: the
+        file then stays as old as the last write, as it does after a power
+        cut.
         """
-        if not self._held_totals_save_pending:
+        if not self._held_totals_changed:
             return
+        self._held_totals_changed = False
         self._held_totals_save_pending = False
         await self._held_totals_store.async_save(self._held_totals_data())
 
     def _schedule_held_totals_save(self) -> None:
+        self._held_totals_changed = True
         # As for the catalogue: a delayed save's timer restarts on every call,
         # and a running engine changes its totals with every payload
         if self._held_totals_save_pending:
@@ -290,19 +304,14 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_load_fault_logs(self) -> None:
         """Read the fault log of each port from .storage.
 
-        Called before the subscription, so that no payload is logged while
-        a file is being read. A log that cannot be read stays on disk as it
-        is: its port starts with an empty log that is not saved, because a
-        write would replace the history.
+        Called before the subscription. A log that cannot be read stays on
+        disk as it is: its port starts with an empty log that is not saved,
+        because a write would replace the history.
         """
         for port_id, faults in self._port_faults.items():
-            store = self._fault_stores[port_id]
             try:
-                stored = await store.async_load()
-                if stored is not None:
-                    faults.log = DM1FaultLog.from_dict(stored)
-                else:
-                    await self._async_migrate_legacy_fault_log(port_id, faults, store)
+                stored = await self._fault_stores[port_id].async_load()
+                log = None if stored is None else DM1FaultLog.from_dict(stored)
             except Exception:  # noqa: BLE001 - never block setup on the fault log
                 _LOGGER.exception(
                     "Could not read the fault log of %s on %s. The file is left as it "
@@ -312,27 +321,69 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._device_id,
                 )
                 del self._fault_stores[port_id]
+                continue
+            if log is None:
+                await self._async_take_over_legacy_fault_log(port_id, faults)
+            else:
+                faults.log = log
+                await self._async_remove_legacy_fault_log(port_id)
 
-    async def _async_migrate_legacy_fault_log(
-        self, port_id: str, faults: PortFaults, store: Store
-    ) -> None:
+    def _legacy_fault_store(self, port_id: str) -> Store:
+        return Store(
+            self.hass,
+            FAULT_HISTORY_STORE_VERSION,
+            legacy_fault_history_store_key(self._device_id, port_id),
+        )
+
+    async def _async_take_over_legacy_fault_log(self, port_id: str, faults: PortFaults) -> None:
         """Take over the log that 0.7.0 saved: correct its SPNs and save it.
 
         0.7.0 kept the log under the legacy store key, in format 1 (big-endian
         SPNs on the MAN profile's port). The result is saved to the current
         key at once, so the correction can never be applied twice. A log that
         only 0.6.0 saved, in restore-state data, is no longer read.
+
+        Never raises. A legacy log that cannot be read costs the old history
+        only: the port starts with an empty log, which is saved like any other.
         """
-        legacy = await Store(
-            self.hass,
-            FAULT_HISTORY_STORE_VERSION,
-            legacy_fault_history_store_key(self._device_id, port_id),
-        ).async_load()
-        if legacy is None:
+        try:
+            legacy = await self._legacy_fault_store(port_id).async_load()
+            if legacy is None:
+                return
+            log = DM1FaultLog.from_dict(legacy)
+            self._convert_big_endian_spns(port_id, log)
+        except Exception:  # noqa: BLE001 - the port's own log is still kept
+            _LOGGER.exception(
+                "Could not take over the fault log that 0.7.0 saved for %s on %s. "
+                "The port starts with an empty log",
+                port_id,
+                self._device_id,
+            )
             return
-        faults.log = DM1FaultLog.from_dict(legacy)
-        self._convert_big_endian_spns(port_id, faults.log)
-        await store.async_save(faults.log.as_dict())
+        faults.log = log
+        await self._async_save_fault_log(port_id)
+        # ...and once more when the coordinator stops: Home Assistant logs a
+        # write that fails and does not raise
+        self._fault_logs_changed.add(port_id)
+
+    async def _async_remove_legacy_fault_log(self, port_id: str) -> None:
+        """Delete the file that 0.7.0 saved, now that the port has a file of its own.
+
+        Its faults were taken over when the port's own file was first
+        written. Left in place it would be taken over once more should that
+        file ever be lost, with faults long gone that it still has as active.
+        Not in the run that takes it over: a write that fails is not seen
+        there, and the next start then takes it over again.
+        """
+        try:
+            await self._legacy_fault_store(port_id).async_remove()
+        except Exception:  # noqa: BLE001 - a file that stays does this run no harm
+            _LOGGER.warning(
+                "Could not delete the fault log that 0.7.0 saved for %s on %s",
+                port_id,
+                self._device_id,
+                exc_info=True,
+            )
 
     def _convert_big_endian_spns(self, port_id: str, log: DM1FaultLog) -> bool:
         """Correct SPNs that 0.7.0 decoded big-endian.
@@ -361,21 +412,39 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def async_save_fault_logs(self) -> None:
-        """Write now every fault log that has changed since its last write.
+        """Write now every fault log that has changed since it was read.
 
-        Each write replaces the delayed one that is pending. A log that
-        cannot be written is logged and does not stop the others.
+        Also one that its delayed save has written already: that write may
+        still be under way, and the store takes its writes in turn, so this
+        returns when nothing is left to land later, after the file is deleted
+        or the next coordinator has read it. Each write replaces a delayed
+        save that is waiting. A log that cannot be written is logged and does
+        not stop the others.
         """
-        for port_id in sorted(self._fault_saves_pending):
-            self._fault_saves_pending.discard(port_id)
-            try:
-                await self._fault_stores[port_id].async_save(
-                    self._port_faults[port_id].log.as_dict()
-                )
-            except Exception:  # noqa: BLE001 - the other logs are still written
-                _LOGGER.exception(
-                    "Could not save the fault log of %s on %s", port_id, self._device_id
-                )
+        await self._async_save_fault_logs(sorted(self._fault_logs_changed))
+
+    async def _async_save_fault_logs(self, ports: list[str]) -> None:
+        """Write the logs of these ports, the later ones also when a write is cancelled."""
+        if not ports:
+            return
+        try:
+            await self._async_save_fault_log(ports[0])
+        finally:
+            await self._async_save_fault_logs(ports[1:])
+
+    async def _async_save_fault_log(self, port_id: str) -> None:
+        """Write one port's log now. A failure is logged."""
+        self._fault_logs_changed.discard(port_id)
+        self._fault_saves_scheduled.discard(port_id)
+        store = self._fault_stores.get(port_id)
+        if store is None:
+            return
+        try:
+            await store.async_save(self._port_faults[port_id].log.as_dict())
+        except Exception:  # noqa: BLE001 - the other logs are still written
+            _LOGGER.exception(
+                "Could not save the fault log of %s on %s", port_id, self._device_id
+            )
 
     def _schedule_fault_log_save(self, port_id: str) -> None:
         """Write a port's log to .storage after a short delay.
@@ -383,21 +452,52 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         The data is read when the write happens, so it is always the
         current log.
         """
-        store = self._fault_stores.get(port_id)
-        if store is None:
+        if port_id not in self._fault_stores:
             return
-        self._fault_saves_pending.add(port_id)
-        store.async_delay_save(
-            lambda: self._pending_fault_log(port_id), FAULT_HISTORY_SAVE_DELAY
+        self._fault_logs_changed.add(port_id)
+        # As for the catalogue: a delayed save's timer restarts on every call,
+        # so a log that changes with every payload would never be written
+        if port_id in self._fault_saves_scheduled:
+            return
+        self._fault_saves_scheduled.add(port_id)
+        self._fault_stores[port_id].async_delay_save(
+            lambda: self._scheduled_fault_log(port_id), FAULT_HISTORY_SAVE_DELAY
         )
 
-    def _pending_fault_log(self, port_id: str) -> dict[str, Any]:
-        self._fault_saves_pending.discard(port_id)
+    def _scheduled_fault_log(self, port_id: str) -> dict[str, Any]:
+        self._fault_saves_scheduled.discard(port_id)
         return self._port_faults[port_id].log.as_dict()
 
-    def _log_faults(self, dm1_reports: dict[str, list[dict[str, Any]]]) -> None:
-        """Feed a payload's DM1 reports into the fault logs. Never raises."""
+    @callback
+    def async_start_fault_logging(self) -> None:
+        """Feed the fault logs from now on: the entities are there to tell of a change.
+
+        Called when the platforms are set up. A change that is logged while
+        no entity listens is in the saved log without ever having been an
+        event, and the coordinator that follows this one reads it as nothing
+        new. So the reports of a payload that came before the entities are
+        logged here, and the entities are told at once.
+        """
+        self._fault_logging = True
+        if self._log_faults(self._dm1_reports):
+            self.async_update_listeners()
+
+    @callback
+    def async_stop_fault_logging(self) -> None:
+        """Feed the fault logs no longer: the entities are being removed.
+
+        What a payload reports from now on is logged by the coordinator that
+        follows this one, as a change.
+        """
+        self._fault_logging = False
+
+    def _log_faults(self, dm1_reports: dict[str, list[dict[str, Any]]]) -> bool:
+        """Feed a payload's DM1 reports into the fault logs. Never raises.
+
+        Returns True if a log changed.
+        """
         now = datetime.now(timezone.utc)
+        any_changed = False
         for port_id, faults in self._port_faults.items():
             try:
                 changed = faults.observe(dm1_reports.get(port_id, ()), now)
@@ -407,7 +507,9 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 continue
             if changed:
+                any_changed = True
                 self._schedule_fault_log_save(port_id)
+        return any_changed
 
     def _record_can_frames(self, payload: dict[str, Any]) -> None:
         """Add a payload's CAN frames to the catalogue. Never raises."""
@@ -474,7 +576,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Each report carries ``source_address`` plus the decoded DM1 fields.
         Populated regardless of which DM1 signals are selected. The fault
-        log of the port has taken them in already.
+        log of the port has taken them in already, if the logs are fed.
         """
         return self._dm1_reports.get(port_id, [])
 
@@ -864,7 +966,7 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Also takes in what a payload says beside its values: which ports
         have data, whether an engine is turning, and the DM1 reports,
-        which go into the fault logs.
+        which go into the fault logs while those are fed.
         """
         data: dict[str, Any] = {}
         last_frames: dict[str, list[dict[str, Any]]] = {}
@@ -921,5 +1023,6 @@ class SenquipDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._last_frames = last_frames
         self._dm1_reports = dm1_reports
-        self._log_faults(dm1_reports)
+        if self._fault_logging:
+            self._log_faults(dm1_reports)
         return data

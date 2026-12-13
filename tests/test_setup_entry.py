@@ -156,7 +156,13 @@ def test_setup_subscribes_and_loads_the_platforms(monkeypatch):
     assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
 
     assert subscribed == [TOPIC]
-    assert hass.forwarded == [(entry.entry_id, list(PLATFORMS))]
+    # The event entities last: they are updated after the sensors, so a
+    # fault is an event when those already show the payload it came in
+    assert hass.forwarded == [
+        (entry.entry_id, ["sensor", "binary_sensor"]),
+        (entry.entry_id, ["event"]),
+    ]
+    assert [name for _, names in hass.forwarded for name in names] == list(PLATFORMS)
     coordinator = entry.runtime_data
     assert isinstance(coordinator, integration.SenquipDataCoordinator)
     # The Senquip itself is registered, for its port sub-devices to link to

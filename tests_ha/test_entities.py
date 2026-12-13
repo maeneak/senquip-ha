@@ -456,14 +456,15 @@ async def test_an_automation_can_trigger_on_a_fault_event(hass: HomeAssistant, m
     assert errors(caplog) == []
 
 
-async def test_a_fault_in_a_retained_payload_is_an_event_at_the_next_payload(
+async def test_a_fault_in_a_retained_payload_is_an_event_when_the_entities_are_there(
     hass: HomeAssistant, mqtt, monkeypatch, caplog
 ) -> None:
     """A retained payload arrives with the subscription, before the entities are added.
 
     Home Assistant drops a state that an entity writes while it is added, so
     an event made then would be the first state of the entity, which no
-    trigger takes as an event. It is made at the next payload instead.
+    trigger takes as an event. The fault is logged once the platforms are set
+    up, and is an event then, without waiting for the next payload.
     """
     entry = add_entry(hass)
     await set_up(hass, entry)
@@ -505,15 +506,10 @@ async def test_a_fault_in_a_retained_payload_is_an_event_at_the_next_payload(
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
 
-        # Logged and shown at once; told when the entities are in place
+        # Logged, shown and told once the entities are in place
         assert state_of(hass, "can2_fault", "binary_sensor").state == "on"
         history = state_of(hass, "can.can2.j1939.dm1.fault_history")
         assert (history.state, history.attributes["active_faults"]) == ("1", 1)
-        assert hass.states.get(entity_id).state == "unknown"
-        assert (triggered, heard) == ([], [])
-
-        await _publish(hass, mqtt, {**ENGINE_ON_WITH_FAULT, "ts": ENGINE_ON_WITH_FAULT["ts"] + 1})
-
         fault_event = hass.states.get(entity_id)
         assert (fault_event.attributes["event_type"], fault_event.attributes["spn"]) == (
             "active",
@@ -523,6 +519,44 @@ async def test_a_fault_in_a_retained_payload_is_an_event_at_the_next_payload(
         assert [(event.data["status"], event.data["spn"]) for event in heard] == [
             ("active", 520198)
         ]
+
+        # ...once: the fault still active in the next payload is nothing new
+        await _publish(hass, mqtt, {**ENGINE_ON_WITH_FAULT, "ts": ENGINE_ON_WITH_FAULT["ts"] + 1})
+        assert (len(triggered), len(heard)) == (1, 1)
     finally:
         detach()
+    assert errors(caplog) == []
+
+
+async def test_the_sensors_show_a_payload_before_its_fault_is_an_event(
+    hass: HomeAssistant, mqtt, caplog
+) -> None:
+    """An automation that the event triggers reads the other entities at once.
+
+    The coordinator updates its entities in the order they were added, and
+    the event entities are added last.
+    """
+    await set_up(hass, add_entry(hass))
+    await _publish(hass, mqtt, ENGINE_ON)
+    event_id = state_of(hass, "can2_fault_event", "event").entity_id
+    seen: list[tuple] = []
+
+    @callback
+    def at_the_event(event: Event) -> None:
+        if event.data["entity_id"] == event_id:
+            seen.append(
+                (
+                    state_of(hass, "internal.main.vin").state,
+                    state_of(hass, "can.can2.j1939.dm1.active_fault").state,
+                    state_of(hass, "can2_fault", "binary_sensor").state,
+                    state_of(hass, "can.can2.j1939.dm1.fault_history").attributes["active_faults"],
+                )
+            )
+
+    hass.bus.async_listen("state_changed", at_the_event)
+    await _publish(hass, mqtt, {**ENGINE_ON_WITH_FAULT, "vin": 24.6})
+    assert seen == [("24.6", EMERGENCY_STOP, "on", 1)]
+
+    await _publish(hass, mqtt, {**ENGINE_ON_FAULT_CLEARED, "vin": 27.2})
+    assert seen[1:] == [("27.2", "No Active Fault", "off", 0)]
     assert errors(caplog) == []

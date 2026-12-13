@@ -78,10 +78,14 @@ def _entry(selected=(), can1=None, can2=None, names=None) -> ConfigEntry:
     )
 
 
-def _coordinator(entry: ConfigEntry | None = None) -> SenquipDataCoordinator:
-    return SenquipDataCoordinator(
+def _coordinator(entry: ConfigEntry | None = None, logging: bool = True) -> SenquipDataCoordinator:
+    """A coordinator that feeds its fault logs, as it does once the platforms are set up."""
+    coordinator = SenquipDataCoordinator(
         MagicMock(), entry or _entry(), discover_profiles(ROOT / "can_profiles")
     )
+    if logging:
+        coordinator.async_start_fault_logging()
+    return coordinator
 
 
 def _send(coordinator: SenquipDataCoordinator, **payload) -> None:
@@ -386,24 +390,62 @@ def test_the_event_of_another_port_is_not_this_ports():
     assert (can1.state_writes, hasattr(can1, "events")) == (0, False)
 
 
-def test_a_fault_logged_before_the_entity_listened_is_an_event_at_the_next_update():
+def test_a_fault_in_a_payload_before_the_entities_is_an_event_once_the_logs_are_fed():
     """The coordinator subscribes before the platforms add their entities.
 
     Nothing is done while the entity is added: Home Assistant drops a state
     that is written then, and the event would be one that no trigger sees.
     """
-    coordinator = _coordinator()
+    coordinator = _coordinator(logging=False)
     _send(coordinator, can2=[EEC1, _dm1(RED_STOP)])
     entity = _fault_event(coordinator)
     asyncio.run(entity.async_added_to_hass())
+    entity._handle_coordinator_update()
     assert (entity.state_writes, hasattr(entity, "events")) == (0, False)
 
-    _next(coordinator, entity, can2=[EEC1, _dm1(RED_STOP)])
+    coordinator.async_start_fault_logging()  # setup does, with the platforms in place
+    assert coordinator.listener_updates == 1
+    entity._handle_coordinator_update()
     assert [kind for kind, _ in entity.events] == ["active"]
     assert entity.state_writes == 1
     # ...once
     entity._handle_coordinator_update()
     assert (len(entity.events), entity.state_writes) == (1, 1)
+
+
+def test_an_event_that_cannot_be_made_does_not_cost_the_next(caplog):
+    """Both are taken from the log in one go, so the second would be lost for good."""
+    coordinator = _coordinator()
+    entity = _fault_event(coordinator)
+    entity.entity_id = "event.main_engine_fault_event"
+    made = SenquipFaultEvent._trigger_event
+
+    def fail_on_the_engine(event_type, attributes=None):
+        if attributes["source_address"] == 0:
+            raise ValueError("refused")
+        made(entity, event_type, attributes)
+
+    entity._trigger_event = fail_on_the_engine
+    _next(coordinator, entity, can2=[EEC1, _dm1(RED_STOP), _dm1(COOLANT, OTHER_DM1)])
+    assert [(kind, attributes["spn"]) for kind, attributes in entity.events] == [("active", 110)]
+    assert entity.state_writes == 1
+    assert "Could not make an event of a fault on event.main_engine_fault_event" in caplog.text
+
+
+def test_a_bus_event_that_cannot_be_fired_does_not_cost_the_next(caplog):
+    coordinator = _coordinator()
+    history = SenquipDM1FaultHistorySensor(coordinator, "can2", DEVICE, "Main engine")
+    fired = []
+
+    def fail_on_the_engine(event_type, data):
+        if data["source_address"] == 0:
+            raise ValueError("refused")
+        fired.append(data["spn"])
+
+    coordinator.hass.bus.async_fire.side_effect = fail_on_the_engine
+    _next(coordinator, history, can2=[EEC1, _dm1(RED_STOP), _dm1(COOLANT, OTHER_DM1)])
+    assert fired == [110]
+    assert f"Could not fire {EVENT_DM1_FAULT} for a fault on can2" in caplog.text
 
 
 def test_the_fault_entities_have_no_add_hook_of_their_own():
