@@ -95,8 +95,9 @@ Unique IDs do not change in this phase, so entity IDs and history are kept.
 - **Custom profiles outside the integration folder,** which an update replaces.
 - **Repair notices** for problems the user can fix, such as a profile that fails to load.
 - **Discovery from the MQTT topic,** if a common topic pattern exists.
-- **Check the base J1939 table against a reference.** Three errors were found by comparing it with one engine maker's document, so signals that document does not cover are unchecked. Known doubts: the labels and positions of SPN 29 and SPN 2970 in EEC2, and engine coolant pressure (SPN 109), where the maker's document gives a scale that does not fit its own range.
+- **Check the base J1939 table against a reference.** Three errors were found by comparing it with one engine maker's document, so signals that document does not cover are unchecked. Known doubts: the labels and positions of SPN 29 and SPN 2970 in EEC2. Engine coolant pressure (SPN 109) is settled: the engines confirm the J1939 scale, 2 kPa/bit, where the maker's document gives one that does not fit its own range (see `MAN_D2862_J1939_Interface.md`).
+- **Name each fault of a multi-fault DM1.** An ECU with two or more faults sends them as a BAM transfer: one TP.CM frame, then several TP.DT frames that all have the same CAN ID. A capture list such as `1CECFF??*,1CEBFF??*,#` asks the Senquip for every frame of the two IDs and one of every other ID, and the integration could then reassemble the transfer and name each fault. Senquip's manual does not say whether a wildcard and `*` work together. First set that list on one Senquip and capture its messages while an engine reports two faults. That shows whether the list works, whether repeated IDs arrive, and in what order. Where one ECU sends several BAMs, order is all that ties a TP.DT frame to its TP.CM.
 
 ## Known limits
 
-- **Faults in a multi-fault DM1 message are counted but not named.** The Senquip sends one frame per CAN ID, so the packets that carry the individual codes cannot be put back together.
+- **Faults in a multi-fault DM1 message are counted but not named.** With a blank ID Capture List the Senquip sends one frame per CAN ID, so the packets that carry the individual codes cannot be put back together. See the backlog.

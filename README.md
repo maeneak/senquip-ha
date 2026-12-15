@@ -45,6 +45,7 @@ Each CAN port has a protocol of its own:
 - Home Assistant 2026.11 or newer
 - The [Home Assistant MQTT integration](https://www.home-assistant.io/integrations/mqtt/), set up and connected to the broker that the Senquip publishes to
 - A Senquip QUAD-C2 that publishes its data as JSON to a topic on that broker. Each Senquip needs a topic of its own, for example `senquip/DEMOSTBD1/data`. How to point a Senquip at a broker is in Senquip's own documentation
+- On each of the Senquip's CAN ports that you want in Home Assistant: `Send Raw Data` ticked, so that the CAN frames are in the Senquip's data, and the `ID Capture List` left blank. A blank list captures one frame of every CAN ID on the bus. A list of IDs limits the data, and so the signals, to those IDs
 
 ## Installation
 
@@ -159,7 +160,7 @@ Running totals such as `Engine Total Fuel Used` do not step back when an ECU ret
 The **Faults** list of a J1939 port has the DM1 signals: the active fault, the active fault count, the lamps (Protect / Amber Warning / Red Stop / MIL) and the SPN, FMI and occurrence count of the fault.
 
 - DM1 from several ECUs on one port is combined: each lamp shows the most severe state (Active > Unknown > Off > Not Available) and the fault text lists every decoded fault
-- Multi-packet DM1 (2+ faults, sent as a BAM transfer) is detected and reported as "N Active Faults (details not decoded)". A Senquip payload holds one frame per CAN ID, so the individual DTCs cannot be reassembled; that ECU's lamps show `Unknown`, Active SPN/FMI show `Unknown`, and Occurrence Count keeps its last value. In the fault history, that ECU's previously known faults stay active until it sends a single-frame DM1 again
+- Multi-packet DM1 (2+ faults, sent as a BAM transfer) is detected and reported as "N Active Faults (details not decoded)". With a blank `ID Capture List` a Senquip payload holds one frame per CAN ID, so the individual DTCs cannot be reassembled; that ECU's lamps show `Unknown`, Active SPN/FMI show `Unknown`, and Occurrence Count keeps its last value. In the fault history, that ECU's previously known faults stay active until it sends a single-frame DM1 again
 - An ECU missing from a payload keeps its last DM1 state for up to 5 payloads, so the port values do not flicker when a frame is not captured. After that it is dropped; if no ECU is left the Active Fault shows `No DM1 Received` with lamps `Unknown`. This memory is cleared when the device goes offline or the port becomes unavailable
 - `Service-Only Fault` and `Service-Only Fault Count` (DM53, PGN 64721): active faults that light no lamp and so never appear in DM1 (for example SPN 3597 FMI 2, Cummins fault 1117 "Power Supply Lost With Ignition On"). Offered only when the ECU sends DM53; a multi-packet DM53 is counted but not described, like DM1. A source missing from more than 5 payloads is dropped; with none left the fault shows `No DM53 Received` and the count keeps its last value, as for DM1
 
@@ -382,8 +383,8 @@ Setup has two more messages:
 
 ### A CAN port or a signal is missing
 
-- **A CAN port is not offered.** A port only appears while something on its bus is transmitting. Switch the ECUs on (key on) and run `Configure`; or finish without, and run `Configure` after the engine has run: the port is then offered from its [recorded frames](#recorded-can-frames) with an `Enable CAN n` switch
-- **A signal is not listed.** Discovery reads one message, and some frames are only sent now and then. Run `Configure` again later: a signal that was received in the meantime is listed from the recorded frames. Data that the decoder does not know is in the closed **unrecognised frames** section, as raw data
+- **A CAN port is not offered.** A port only appears while something on its bus is transmitting. Switch the ECUs on (key on) and run `Configure`; or finish without, and run `Configure` after the engine has run: the port is then offered from its [recorded frames](#recorded-can-frames) with an `Enable CAN n` switch. If it is still not offered, check that the port has `Send Raw Data` ticked in the Senquip's settings
+- **A signal is not listed.** Discovery reads one message, and some frames are only sent now and then. Run `Configure` again later: a signal that was received in the meantime is listed from the recorded frames. Data that the decoder does not know is in the closed **unrecognised frames** section, as raw data. A signal that never appears may be filtered out by the port's `ID Capture List` in the Senquip's settings: leave it blank
 - **A signal is listed as `(not available)`, or its sensor shows `Unknown`.** The ECU sends the signal's frame but reports the value as not available: the engine has no such sensor, or does not report it in its present state
 - **A maker's own signals are missing.** They need a [profile](#can-profiles) on the port. What is received but not decoded is listed in the diagnostics download (see [Finding undecoded data](#finding-undecoded-data))
 

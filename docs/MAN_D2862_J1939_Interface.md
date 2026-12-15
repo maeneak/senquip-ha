@@ -1,7 +1,7 @@
 # MAN D2862-LE466 J1939-71 Interface — Extracted Reference
 
-> Extracted from `MAN D2862-LE466 J1939-71 Interface.pdf` (20 pages) using pdfplumber.
-> Source address for all MAN PGNs: **0x27** (MCS / Marine Control System).
+> Extracted from `MAN D2862-LE466 J1939-71 Interface.pdf` (20 pages) using pdfplumber. The PDF is chapter 18, "Interface CAN-2 on bridge display", of the [MAN iSea operating instructions](https://www.manualslib.com/manual/3344820/Man-Isea.html?page=140), without the chapter's last section (18.2.18).
+> Source address for all MAN PGNs: **0x27** (MCS / Marine Control System). The engines on the vessel send every PGN from **0x00**.
 > CAN bus: CAN-2 (bridge display interface).
 
 ---
@@ -11,6 +11,18 @@
 1. Precise scope of transmitted sensor values depends on engine project — clarify with MAN.
 2. Non-present values are set to `0xFF` (1-byte) or `0xFF00` (2-byte).
 3. Error-flagged values are set to `0xFE` (1-byte) or `0xFE00` (2-byte).
+
+---
+
+## What the Engines on the Vessel Send
+
+Checked against captures of both engines, idle to 1,850 rpm, in November and December 2026.
+
+- **Every PGN in the table below except AT1SI2 (64701)**, from source address 0x00 on both engines.
+- **Values with no reading behind them:** after-turbo temperature (SPN 1184, see TC5) and exhaust back pressure (SPN 81, see IC1). Other fields are sent as not available, as the notes of each PGN say.
+- **The display reads nothing from the bus.** Section 18.2.18, "DISPLAY – Receive Messages", which the PDF leaves out, says only: "No CAN messages are processed by the display!" ([iSea operating instructions, p. 158](https://www.manualslib.com/manual/3344820/Man-Isea.html?page=160)). A J1939 request (PGN 59904) gets no answer, so CAN-2 offers nothing beyond the broadcasts listed here.
+- **Only MAN can change the list.** The display has no setting for CAN-2. Its settings are language, units, design, time offset, stealth mode, brightness, start/stop and emergency drive. Its USB port is "for programming through service" ([MAN iSea components](https://www.man.eu/engines/en/products/marine/isea/components/isea-components.html)).
+- **Some values are only fault codes.** The engine measures values that CAN-2 does not send. Several of them are only in the DM1 fault list below, for example atmospheric pressure (SPN 108), water in fuel (SPN 97), sea water pressure (SPN 2435) and MCS temperature (SPN 1136). Their values would need a change by MAN.
 
 ---
 
@@ -72,6 +84,15 @@
 | 3–4 | 1185 | Exhaust Temp After Turbo 2 | 0.03125°C/bit | -273°C | °C | -273–1735 |
 | 5–8 | — | — | — | — | — | Not supported (0xFFFFFFFF) |
 
+> **After-turbo temperature on the vessel: no reading.** The engines send SPN 1185 as not available (`0xFF00`). SPN 1184 reads between about 925 and 940 °C on both engines at every speed from idle to 1,850 rpm, while the before-turbo temperatures (TC4) are at most about 685 °C.
+>
+> - Now and then it drops to 30–40 °C, often at idle, then climbs back at 2–3 °C a second.
+> - It stays up after the engine stops.
+> - No DM1 fault is reported for it.
+> - MAN's own commissioning measurements show the same: 932 °C and 926 °C at every speed.
+>
+> That is what an input with no sensor connected looks like. The decode and the name are right: bytes 1–2, SPN 1184, as the PDF gives them. Do not use the value. On another engine, check with MAN whether a sensor is fitted before trusting it.
+
 ### 18.2.5 — ET1 (PGN 65262) `0x18FEEE27`
 
 | Byte | SPN | Name | Resolution | Offset | Unit | Range |
@@ -90,8 +111,10 @@
 | 3 | 98 | Engine Oil Level | 0.4%/bit | 0 | % | 0–100 | MAN PDF mis-labels as "SPN 94" — should be SPN 98 |
 | 4 | 100 | Engine Oil Pressure | 40 mbar/bit | 0 | mbar | 0–10000 | |
 | 5–6 | — | Engine Crankcase Pressure | — | — | — | — | Not supported (0xFFFF) |
-| 7 | 109 | Engine Coolant Pressure | 10 mbar/bit | 0 | mbar | 0–5000 | PDF contradicts itself: 10 mbar/bit reaches 2.5 bar, not the stated 5 bar. The decoder uses the J1939 scale, 2 kPa/bit (20 mbar/bit), which fits the range. Not yet checked against the engine display |
+| 7 | 109 | Engine Coolant Pressure | 10 mbar/bit | 0 | mbar | 0–5000 | PDF contradicts itself: 10 mbar/bit reaches 2.5 bar, not the stated 5 bar. The decoder uses the J1939 scale, 2 kPa/bit (20 mbar/bit), which fits the range. Confirmed on the vessel, see the note below |
 | 8 | 111 | Engine Coolant Level | 0.4%/bit | 0 | % | 0–100 | Binary: 0%=low, 100%=OK |
+
+> **Note on EFL/P SPN 109**: 2 kPa/bit is right. From idle to 1,850 rpm byte 7 rises by 90 and 92 counts on the two engines. That is 1.80 and 1.84 bar at 2 kPa/bit, or 0.90 and 0.92 bar at the PDF's 10 mbar/bit. MAN's commissioning measurements give the rise of the coolant pump's differential pressure over the same speeds as 1.78 and 1.82 bar.
 
 ### 18.2.7 — IC1 (PGN 65270) `0x18FEF627`
 
@@ -101,6 +124,8 @@
 | 2 | 102 | Boost Pressure | 20 mbar/bit | 0 | mbar | 0–5000 |
 | 3 | 105 | Intake Manifold Temp | 1°C/bit | -40°C | °C | -40–210 |
 | 4–8 | — | — | — | — | — | Not supported (0xFFFFFFFFFF) |
+
+> **Exhaust back pressure on the vessel: no reading.** Both engines send SPN 81 as 0 at every speed. MAN's commissioning measurements give 30–240 mbar, so the 0 is no reading. The second back pressure, byte 4 of PGN 65308, is sent as not available (`0xFF`). The base table calls SPN 81 by its J1939 name, `Particulate Trap Inlet Pressure`.
 
 ### 18.2.8 — VEP1 (PGN 65271) `0x18FEF727` ⚠️ Live engines differ from the PDF
 
@@ -149,6 +174,8 @@
 | 8 | 1602 | Local Hour Offset | 1 h/bit | -125 | h | -125–125 | |
 
 > MAN follows J1939-71 here: Month (SPN 963) at byte 4, Day (SPN 962) at byte 5 (live frame `98310F0C1C297D7D` on 7 December 2026: byte 4 = 12, byte 5 = 7 days). Up to 0.11.1 the integration's base table had the two the wrong way round, an error in the base table and not a MAN deviation; 0.11.2 corrected it. The `man_d2862.json` profile still defines both SPNs, at the same positions as the base table.
+>
+> Bytes 7–8 are `0x7D` on the engines on the vessel, no offset from UTC. The profile does not decode them.
 
 ### 18.2.12 — EH (PGN 65253) `0x18FEE527`
 
@@ -179,6 +206,8 @@
 |------|-----|------|------------|--------|------|-------|
 | 1–4 | 5963 | SCR System Total DEF Used | 0.5 L/bit | 0 | L | 0–2105540607.5 |
 | 5–8 | 6563 | SCR System Trip DEF Used | 0.5 L/bit | 0 | L | 0–2105540607.5 |
+
+> Not sent by the engines on the vessel.
 
 ### 18.2.16 — Aux MAN Engine (PGN 65308) `0x18FF1C27` ⚠️ MAN-proprietary
 
@@ -212,6 +241,8 @@ Observed in service (2026-11-27): starboard `C1` (neutral) and `C4` (forward); a
 | 3–4 | Engine Stop Request | 00=not active, 01=active, 1x=invalid |
 | 5–6 | — | Not documented |
 | 7–8 | — | Default `0xF` (not used) |
+
+The engines on the vessel send `F0`. `F4` (stop request active) appeared once on each engine, as it was stopped. The profile does not decode this byte. A Senquip message holds one frame of each CAN ID every few seconds, so it rarely catches a request that lasts only a moment.
 
 ---
 
@@ -264,7 +295,7 @@ MAN D2862 examples decode correctly only with big-endian:
 | `FE 00 C2 01` | 393470 | **520198** | 520198 (Emergency Stop) | BE ✓ |
 | `00 0C 81 01` | 265216 | **100** | 100 (Oil Pressure) | BE ✓ |
 
-> **Impact on implementation**: The DM1 DTC extraction in `_parse_payload()` may need to detect the source (CAN1=Cummins vs CAN2=MAN) and use the appropriate formula, OR verify with live CAN2 DM1 data which encoding the Senquip captures. The Cummins QSB4.5 on CAN1 should use the standard J1939-73 little-endian formula.
+> The live engines settled this: see the note at the top of this section. The bundled profile reads DM1 little-endian, like every other J1939 source.
 
 ### Multi-Packet DM1 (>1 active fault)
 
@@ -274,7 +305,7 @@ Uses J1939 Transport Protocol (BAM/TP.DT):
 
 Structure: 2 bytes lamp + unused, then 4 bytes per DTC. Max ~10 faults per MAN documentation.
 
-> Multi-packet DM1 is out of scope for the current integration — the Senquip captures individual CAN frames, not reassembled TP sessions.
+> The integration counts the faults of a multi-packet DM1 but does not name them. With a blank ID Capture List a Senquip message holds one frame of each CAN ID, so it never has all the TP.DT packets of a transfer. A capture list can ask for every frame of an ID; see the backlog in `work-plan.md`.
 
 ---
 
@@ -354,7 +385,7 @@ All faults transmit with `FMI=2` for sensor failure OR the FMI listed under Warn
 | 65254 (TD) | SPN 963 (Month) / 962 (Day) bytes | Month in byte 4, Day in byte 5 | Same as standard | No (the base table had the two swapped up to 0.11.1) |
 | 65272 (TF) | SPN 127 resolution | 16 kPa/bit | 160 mbar/bit, the same | No (the base table had 4 kPa/bit up to 0.12.0) |
 | 65270 (IC1) | SPN 81 resolution | 0.5 kPa/bit | 5 mbar/bit, the same | No (the base table had 2 kPa/bit up to 0.12.0) |
-| 65263 (EFL/P) | SPN 109 resolution | 2 kPa/bit | PDF: 10 mbar/bit with a 0–5 bar range, which do not agree | Not known. The decoder uses 2 kPa/bit |
+| 65263 (EFL/P) | SPN 109 resolution | 2 kPa/bit | PDF: 10 mbar/bit with a 0–5 bar range, which do not agree. **Live engines: 2 kPa/bit** | No (confirmed 2026-12-15, see the note under EFL/P) |
 | 65226 (DM1) | SPN byte order in DTC | Little-endian | PDF example big-endian; **live engines little-endian** | No (resolved 2026-11-27) |
 | 65308 | Entire PGN | Not in standard | **MAN-proprietary** | Profile-only |
 
